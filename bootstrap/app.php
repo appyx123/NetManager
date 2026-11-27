@@ -14,9 +14,9 @@ return Application::configure(basePath: dirname(__DIR__))
     ->withMiddleware(function (Middleware $middleware) {
         $middleware->trustProxies(at: '*');
 
-        // Pengecualian proteksi CSRF untuk Webhook Payment Gateway (Midtrans)
+        // Pengecualian proteksi CSRF untuk Webhook Payment Gateway (DOKU)
         $middleware->validateCsrfTokens(except: [
-            'midtrans/notification',
+            'doku/notification',
         ]);
 
         // Tambahkan baris ini untuk mendaftarkan alias 'role'

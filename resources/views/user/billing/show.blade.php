@@ -134,8 +134,12 @@
                     @endif
 
                     @if($invoice->status === 'unpaid')
+                        @php
+                            $hasActivePaymentUrl = !empty($invoice->payment_url)
+                                && ($invoice->payment_expired_at === null || $invoice->payment_expired_at->isFuture());
+                        @endphp
                         <div class="w-full max-w-md flex flex-col items-center gap-2.5">
-                            @if($invoice->snap_token)
+                            @if($hasActivePaymentUrl)
                                 <button type="button" id="pay-button" class="w-full py-3 px-6 bg-gradient-to-r from-amber-500 to-amber-600 hover:from-amber-400 hover:to-amber-500 text-slate-950 font-black rounded-xl shadow-lg shadow-amber-500/20 transition-all flex items-center justify-center gap-2 text-sm cursor-pointer active:scale-95">
                                     <svg class="w-5 h-5" fill="none" stroke="currentColor" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M17 9V7a2 2 0 00-2-2H5a2 2 0 00-2 2v6a2 2 0 002 2h2m2 4h10a2 2 0 002-2v-6a2 2 0 00-2-2H9a2 2 0 00-2 2v6a2 2 0 002 2zm7-5a2 2 0 11-4 0 2 2 0 014 0z"/></svg>
                                     Bayar Tagihan Sekarang
@@ -174,56 +178,31 @@
     </div>
 
     @if($invoice->status === 'unpaid')
-        <!-- Midtrans Snap JS SDK -->
-        <script 
-            src="{{ config('services.midtrans.is_production') ? 'https://app.midtrans.com/snap/snap.js' : 'https://app.sandbox.midtrans.com/snap/snap.js' }}" 
-            data-client-key="{{ config('services.midtrans.client_key') }}">
-        </script>
+        <!-- DOKU Checkout JS SDK -->
+        <script src="{{ $dokuCheckoutJsUrl ?? (config('services.doku.is_production') ? 'https://jokul.doku.com/jokul-checkout-js/v1/jokul-checkout-1.0.0.js' : 'https://sandbox.doku.com/jokul-checkout-js/v1/jokul-checkout-1.0.0.js') }}"></script>
 
         <script>
             document.addEventListener('DOMContentLoaded', function () {
-                const snapToken = "{{ $invoice->snap_token ?? session('snap_token') }}";
+                const paymentUrl = @json(session('payment_url') ?? $invoice->payment_url);
 
-                function openSnapPopup(token) {
-                    if (!window.snap) {
-                        alert('Midtrans Snap SDK gagal dimuat. Periksa koneksi internet Anda.');
-                        return;
+                function openDokuCheckout(url) {
+                    if (!url) return;
+
+                    if (typeof window.loadJokulCheckout === 'function') {
+                        window.loadJokulCheckout(url);
+                    } else {
+                        window.location.href = url;
                     }
-
-                    window.snap.pay(token, {
-                        onSuccess: function (result) {
-                            console.log('Payment success:', result);
-                            // Otomatis sinkronkan status ke backend via check-status
-                            const checkForm = document.getElementById('check-status-form');
-                            if (checkForm) {
-                                checkForm.submit();
-                            } else {
-                                window.location.reload();
-                            }
-                        },
-                        onPending: function (result) {
-                            console.log('Payment pending:', result);
-                            window.location.reload();
-                        },
-                        onError: function (result) {
-                            console.error('Payment error:', result);
-                            alert('Pembayaran gagal atau dibatalkan.');
-                        },
-                        onClose: function () {
-                            console.log('Pelanggan menutup pop-up tanpa menyelesaikan pembayaran.');
-                        }
-                    });
                 }
 
-                // Otomatis buka pop-up Snap jika baru saja di-redirect dari metode pay()
-                @if(session('snap_token'))
-                    openSnapPopup("{{ session('snap_token') }}");
+                @if(session('payment_url'))
+                    openDokuCheckout(@json(session('payment_url')));
                 @endif
 
                 const payButton = document.getElementById('pay-button');
-                if (payButton && payButton.type === 'button' && snapToken) {
+                if (payButton && payButton.type === 'button' && paymentUrl) {
                     payButton.addEventListener('click', function () {
-                        openSnapPopup(snapToken);
+                        openDokuCheckout(paymentUrl);
                     });
                 }
             });

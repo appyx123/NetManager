@@ -2,13 +2,10 @@
 
 namespace App\Services;
 
-use App\Models\Subscription;
-use App\Models\Ticket;
 use App\Models\NetworkAsset;
 use App\Models\Package;
-use App\Models\RadCheck;
-use App\Models\RadReply;
-use App\Models\RadAcct;
+use App\Models\Subscription;
+use App\Models\Ticket;
 use Illuminate\Support\Facades\Log;
 use RouterOS\Client;
 use RouterOS\Config;
@@ -33,11 +30,11 @@ class NetworkService
         $attempts = (int) ($customConfig['attempts'] ?? config('services.mikrotik.attempts', 1));
 
         $config = new Config([
-            'host'     => $host,
-            'user'     => $user,
-            'pass'     => $pass,
-            'port'     => $port,
-            'timeout'  => $timeout,
+            'host' => $host,
+            'user' => $user,
+            'pass' => $pass,
+            'port' => $port,
+            'timeout' => $timeout,
             'attempts' => $attempts,
         ]);
 
@@ -53,17 +50,14 @@ class NetworkService
         $config = [];
         $router = null;
 
-        // 1. Prioritaskan relasi router langsung dari subscription
         if ($subscription->router_id) {
             $router = $subscription->router ?? NetworkAsset::find($subscription->router_id);
         }
 
-        // 2. Jika belum ada di subscription, ambil dari tiket jika tersedia
         if (!$router && $ticket && $ticket->router_id) {
             $router = $ticket->router ?? NetworkAsset::find($ticket->router_id);
         }
 
-        // 3. Fallback: Cari dari riwayat tiket instalasi customer
         if (!$router) {
             $customer = $subscription->customer;
             if ($customer) {
@@ -79,7 +73,6 @@ class NetworkService
             }
         }
 
-        // 4. Petakan kredensial router jika objek router ditemukan
         if ($router) {
             if (!empty($router->ip_address)) {
                 $envHost = config('services.mikrotik.host');
@@ -100,17 +93,12 @@ class NetworkService
             }
         }
 
-        // Fallback ke .env tetap otomatis berlaku di getClient() jika key tidak disetel
         return $config;
     }
 
     /**
-     * Mendaftarkan akun pelanggan baru ke database FreeRADIUS (tabel radcheck & radreply)
-     * Menggantikan pembuatan /ppp/secret dan /ppp/profile langsung di MikroTik.
-     *
-     * @param Subscription $subscription
-     * @param Ticket $ticket
-     * @return bool
+     * Mendaftarkan atau memperbarui akun PPPoE Secret langsung ke MikroTik (/ppp/secret)
+     * beserta auto-provisioning profil paket (/ppp/profile).
      */
     public function addCustomer(Subscription $subscription, Ticket $ticket): bool
     {
@@ -118,96 +106,103 @@ class NetworkService
         $password = $subscription->pppoe_password;
         $macAddress = $ticket->device_mac ?? null;
         $package = $subscription->package ?? ($subscription->package_id ? Package::find($subscription->package_id) : null);
-        $speed = $package?->speed_mbps;
+        $profile = $package?->name ?? 'default';
+        $ip = $subscription->ip_address;
+        $routerConfig = $this->resolveRouterConfig($subscription, $ticket);
 
-        Log::info("FreeRADIUS: Memulai pendaftaran akun PPPoE untuk Subscription #{$subscription->id} ({$username})");
+        Log::info("MikroTik: Memulai pendaftaran PPPoE Secret untuk Subscription #{$subscription->id} ({$username})");
 
         if (empty($username) || empty($password)) {
-            Log::warning("FreeRADIUS [addCustomer]: Gagal mendaftarkan akun, username atau password kosong.", [
+            Log::warning("MikroTik [addCustomer]: Gagal mendaftarkan secret, username atau password kosong.", [
                 'subscription_id' => $subscription->id,
             ]);
             return false;
         }
 
         try {
-            // 1. Simpan username & password pelanggan ke model RadCheck dengan atribut Cleartext-Password
-            RadCheck::updateOrCreate(
-                [
-                    'username'  => $username,
-                    'attribute' => 'Cleartext-Password',
-                ],
-                [
-                    'op'    => ':=',
-                    'value' => $password,
-                ]
-            );
+            $client = $this->getClient($routerConfig);
 
-            // 2. Simpan MAC Address ONT ke RadCheck dengan atribut Calling-Station-Id (fitur physical binding)
-            if (!empty($macAddress)) {
-                RadCheck::updateOrCreate(
-                    [
-                        'username'  => $username,
-                        'attribute' => 'Calling-Station-Id',
-                    ],
-                    [
-                        'op'    => '==',
-                        'value' => $macAddress,
-                    ]
-                );
+            // 1. Auto-provisioning Profil PPP jika belum terdaftar di MikroTik
+            if (!empty($profile)) {
+                $profilePrintQuery = (new Query('/ppp/profile/print'))
+                    ->where('name', $profile);
+                $existingProfile = $client->query($profilePrintQuery)->read();
+
+                if (empty($existingProfile)) {
+                    $addProfileQuery = (new Query('/ppp/profile/add'))
+                        ->equal('name', $profile);
+
+                    $speed = $package?->speed_mbps;
+                    if (!empty($speed)) {
+                        $addProfileQuery->equal('rate-limit', "{$speed}M/{$speed}M");
+                    }
+
+                    $client->query($addProfileQuery)->read();
+                    Log::info("MikroTik [addCustomer]: Profil PPP '{$profile}' dibuat otomatis" . (!empty($speed) ? " (rate-limit: {$speed}M/{$speed}M)" : '') . '.');
+                }
             }
 
-            // 3. Simpan limitasi kecepatan ke model RadReply dengan atribut Mikrotik-Rate-Limit
-            if (!empty($speed)) {
-                RadReply::updateOrCreate(
-                    [
-                        'username'  => $username,
-                        'attribute' => 'Mikrotik-Rate-Limit',
-                    ],
-                    [
-                        'op'    => ':=',
-                        'value' => "{$speed}M/{$speed}M",
-                    ]
-                );
+            // 2. Cek apakah secret sudah terdaftar di MikroTik
+            $printQuery = (new Query('/ppp/secret/print'))
+                ->where('name', $username);
+            $existing = $client->query($printQuery)->read();
+
+            $customerName = $subscription->customer?->user?->name
+                ?? $subscription->customer?->customer_code
+                ?? 'Customer #' . $subscription->customer_id;
+            $comment = "NetManager - {$customerName} (Ticket #{$ticket->id})";
+            $isDisabled = ($subscription->status === 'isolated' || ($subscription->customer && $subscription->customer->is_isolated)) ? 'yes' : 'no';
+            $cleanIp = !empty($ip) ? trim(explode('/', $ip)[0]) : null;
+
+            if (!empty($existing) && isset($existing[0]['.id'])) {
+                $setQuery = (new Query('/ppp/secret/set'))
+                    ->equal('.id', $existing[0]['.id'])
+                    ->equal('password', $password)
+                    ->equal('service', 'pppoe')
+                    ->equal('disabled', $isDisabled)
+                    ->equal('comment', $comment);
+
+                if (!empty($macAddress)) {
+                    $setQuery->equal('caller-id', $macAddress);
+                }
+                if (!empty($profile)) {
+                    $setQuery->equal('profile', $profile);
+                }
+                if (!empty($cleanIp)) {
+                    $setQuery->equal('remote-address', $cleanIp);
+                }
+
+                $client->query($setQuery)->read();
+                Log::info("MikroTik: PPPoE Secret {$username} diperbarui (disabled={$isDisabled}).");
+            } else {
+                $addQuery = (new Query('/ppp/secret/add'))
+                    ->equal('name', $username)
+                    ->equal('password', $password)
+                    ->equal('service', 'pppoe')
+                    ->equal('disabled', $isDisabled)
+                    ->equal('comment', $comment);
+
+                if (!empty($macAddress)) {
+                    $addQuery->equal('caller-id', $macAddress);
+                }
+                if (!empty($profile)) {
+                    $addQuery->equal('profile', $profile);
+                }
+                if (!empty($cleanIp)) {
+                    $addQuery->equal('remote-address', $cleanIp);
+                }
+
+                $client->query($addQuery)->read();
+                Log::info("MikroTik: PPPoE Secret {$username} ditambahkan (disabled={$isDisabled}, caller-id: " . ($macAddress ?? 'none') . ').');
             }
 
-            // 4. Jika status pelanggan terisolir pada awal pendaftaran, pasang atribut Mikrotik-Address-List = ISOLIR
-            if ($subscription->status === 'isolated' || ($subscription->customer && $subscription->customer->is_isolated)) {
-                RadReply::updateOrCreate(
-                    [
-                        'username'  => $username,
-                        'attribute' => 'Mikrotik-Address-List',
-                    ],
-                    [
-                        'op'    => ':=',
-                        'value' => 'ISOLIR',
-                    ]
-                );
-            }
-
-            // 5. Alokasi IP statis (Framed-IP-Address) jika subscription memiliki IP spesifik
-            if (!empty($subscription->ip_address)) {
-                $cleanIp = trim(explode('/', $subscription->ip_address)[0]);
-                RadReply::updateOrCreate(
-                    [
-                        'username'  => $username,
-                        'attribute' => 'Framed-IP-Address',
-                    ],
-                    [
-                        'op'    => ':=',
-                        'value' => $cleanIp,
-                    ]
-                );
-            }
-
-            Log::info("FreeRADIUS [addCustomer]: Akun PPPoE {$username} berhasil disimpan di database RADIUS (Rate-limit: " . ($speed ? "{$speed}M/{$speed}M" : "none") . ", MAC: " . ($macAddress ?? "none") . ").");
             return true;
-
         } catch (Throwable $e) {
-            Log::error("FreeRADIUS Exception [addCustomer]: Gagal menyimpan akun ke database RADIUS: " . $e->getMessage(), [
+            Log::error("MikroTik Exception [addCustomer]: Gagal mendaftarkan PPPoE secret: " . $e->getMessage(), [
                 'subscription_id' => $subscription->id,
-                'ticket_id'       => $ticket->id,
-                'username'        => $username,
-                'device_mac'      => $macAddress,
+                'ticket_id' => $ticket->id,
+                'username' => $username,
+                'device_mac' => $macAddress,
             ]);
             return false;
         }
@@ -215,48 +210,70 @@ class NetworkService
 
     /**
      * Mengaktifkan kembali akses PPPoE pelanggan (Proses Aktivasi/Lunas)
-     * - Hapus baris Mikrotik-Address-List yang bernilai ISOLIR pada model RadReply
-     * - Tendang sesi aktif di MikroTik (/ppp/active/remove) agar modem reconnect dan membaca status aktif
-     *
-     * @param Subscription $subscription
-     * @return bool
+     * - Set /ppp/secret disabled=no
+     * - Hapus IP dari /ip/firewall/address-list ISOLIR (jika ada)
      */
     public function enableCustomer(Subscription $subscription): bool
     {
         $username = $subscription->pppoe_username;
+        $ip = $subscription->ip_address;
 
-        Log::info("FreeRADIUS: Memulai aktivasi layanan untuk Subscription #{$subscription->id} ({$username})");
+        Log::info("MikroTik: Memulai aktivasi layanan untuk Subscription #{$subscription->id} ({$username})");
 
         if (empty($username)) {
-            Log::warning("FreeRADIUS [enableCustomer]: Username PPPoE kosong untuk Subscription #{$subscription->id}.");
+            Log::warning("MikroTik [enableCustomer]: Username PPPoE kosong untuk Subscription #{$subscription->id}.");
             return false;
         }
 
+        // 1. Update status database utama
+        $subscription->update(['status' => 'active']);
+        if ($subscription->customer) {
+            $subscription->customer->update(['is_isolated' => false]);
+        }
+
         try {
-            // 1. Update status subscription dan customer di database utama
-            $subscription->update(['status' => 'active']);
-            if ($subscription->customer) {
-                $subscription->customer->update(['is_isolated' => false]);
+            $client = $this->getClient($this->resolveRouterConfig($subscription));
+
+            // 2. Aktifkan PPPoE Secret (disabled=no)
+            $printSecret = (new Query('/ppp/secret/print'))
+                ->where('name', $username);
+            $secrets = $client->query($printSecret)->read();
+
+            foreach ($secrets as $secret) {
+                if (isset($secret['.id'])) {
+                    $enableQuery = (new Query('/ppp/secret/set'))
+                        ->equal('.id', $secret['.id'])
+                        ->equal('disabled', 'no');
+                    $client->query($enableQuery)->read();
+                    Log::info("MikroTik: PPPoE Secret {$username} diaktifkan (disabled=no).");
+                }
             }
 
-            // 2. Hapus baris Mikrotik-Address-List (ISOLIR) pada model RadReply
-            RadReply::where('username', $username)
-                ->where('attribute', 'Mikrotik-Address-List')
-                ->delete();
+            // 3. Hapus IP dari Address List ISOLIR jika ada
+            if (!empty($ip)) {
+                $cleanIp = trim(explode('/', $ip)[0]);
+                $checkList = (new Query('/ip/firewall/address-list/print'))
+                    ->where('list', 'ISOLIR');
+                $entries = $client->query($checkList)->read();
 
-            Log::info("FreeRADIUS: Atribut Mikrotik-Address-List (ISOLIR) berhasil dihapus dari radreply untuk {$username}.");
+                foreach ($entries as $entry) {
+                    $entryAddress = isset($entry['address']) ? trim(explode('/', $entry['address'])[0]) : '';
+                    if ($entryAddress === $cleanIp && isset($entry['.id'])) {
+                        $removeList = (new Query('/ip/firewall/address-list/remove'))
+                            ->equal('.id', $entry['.id']);
+                        $client->query($removeList)->read();
+                        Log::info("MikroTik: IP {$cleanIp} dihapus dari Address List ISOLIR.");
+                    }
+                }
+            }
 
-            // 3. Mekanisme 'tendang' sesi aktif di MikroTik via /ppp/active/remove
-            // Modem pelanggan akan disconnect dan reconnect seketika dengan otorisasi baru (bebas isolir).
-            $this->kickActiveSession($username, $subscription);
-
-            Log::info("FreeRADIUS: Aktivasi sukses untuk Subscription #{$subscription->id}.");
+            Log::info("MikroTik: Aktivasi sukses untuk Subscription #{$subscription->id}.");
             return true;
-
         } catch (Throwable $e) {
-            Log::error("FreeRADIUS Exception [enableCustomer]: Gagal memproses aktivasi: " . $e->getMessage(), [
+            Log::error("MikroTik Exception [enableCustomer]: Gagal menghubungi router: " . $e->getMessage(), [
                 'subscription_id' => $subscription->id,
-                'username'        => $username,
+                'username' => $username,
+                'ip' => $ip,
             ]);
             return false;
         }
@@ -264,56 +281,93 @@ class NetworkService
 
     /**
      * Menonaktifkan akses PPPoE pelanggan (Proses Isolir)
-     * - Tambahkan/perbarui record di RadReply dengan atribut Mikrotik-Address-List dan nilai ISOLIR
-     * - Eksekusi /ppp/active/remove di MikroTik untuk memutus sesi aktif & memaksa autentikasi ulang
-     *
-     * @param Subscription $subscription
-     * @return bool
+     * - Set /ppp/secret disabled=yes
+     * - Tendang sesi aktif via /ppp/active/remove
+     * - Tambahkan IP statis ke /ip/firewall/address-list ISOLIR (jika ada)
      */
     public function disableCustomer(Subscription $subscription): bool
     {
         $username = $subscription->pppoe_username;
+        $ip = $subscription->ip_address;
 
-        Log::info("FreeRADIUS: Memulai isolir/pemutusan untuk Subscription #{$subscription->id} ({$username})");
+        Log::info("MikroTik: Memulai isolir/pemutusan untuk Subscription #{$subscription->id} ({$username})");
 
         if (empty($username)) {
-            Log::warning("FreeRADIUS [disableCustomer]: Username PPPoE kosong untuk Subscription #{$subscription->id}.");
+            Log::warning("MikroTik [disableCustomer]: Username PPPoE kosong untuk Subscription #{$subscription->id}.");
             return false;
         }
 
+        // 1. Update status database utama
+        $subscription->update(['status' => 'isolated']);
+        if ($subscription->customer) {
+            $subscription->customer->update(['is_isolated' => true]);
+        }
+
         try {
-            // 1. Update status subscription dan customer di database utama
-            $subscription->update(['status' => 'isolated']);
-            if ($subscription->customer) {
-                $subscription->customer->update(['is_isolated' => true]);
+            $client = $this->getClient($this->resolveRouterConfig($subscription));
+
+            // 2. Nonaktifkan PPPoE Secret (disabled=yes)
+            $printSecret = (new Query('/ppp/secret/print'))
+                ->where('name', $username);
+            $secrets = $client->query($printSecret)->read();
+
+            foreach ($secrets as $secret) {
+                if (isset($secret['.id'])) {
+                    $disableQuery = (new Query('/ppp/secret/set'))
+                        ->equal('.id', $secret['.id'])
+                        ->equal('disabled', 'yes');
+                    $client->query($disableQuery)->read();
+                    Log::info("MikroTik: PPPoE Secret {$username} dinonaktifkan (disabled=yes).");
+                }
             }
 
-            // 2. Tambahkan / perbarui record di RadReply dengan atribut Mikrotik-Address-List = ISOLIR
-            RadReply::updateOrCreate(
-                [
-                    'username'  => $username,
-                    'attribute' => 'Mikrotik-Address-List',
-                ],
-                [
-                    'op'    => ':=',
-                    'value' => 'ISOLIR',
-                ]
-            );
+            // 3. Putus sesi aktif PPPoE agar perubahan langsung berlaku
+            $printActive = (new Query('/ppp/active/print'))
+                ->where('name', $username);
+            $activeSessions = $client->query($printActive)->read();
 
-            Log::info("FreeRADIUS: Atribut Mikrotik-Address-List=ISOLIR berhasil disimpan di radreply untuk {$username}.");
+            foreach ($activeSessions as $session) {
+                if (isset($session['.id'])) {
+                    $kickQuery = (new Query('/ppp/active/remove'))
+                        ->equal('.id', $session['.id']);
+                    $client->query($kickQuery)->read();
+                    Log::info("MikroTik: Sesi aktif PPPoE {$username} diputus (kicked).");
+                }
+            }
 
-            // 3. Mekanisme 'tendang' sesi aktif di MikroTik via /ppp/active/remove
-            // Memaksa router memutuskan sesi koneksi yang sedang berjalan sehingga modem reconnect
-            // dan MikroTik memasukkan IP pelanggan ke address-list ISOLIR sesuai respon RADIUS.
-            $this->kickActiveSession($username, $subscription);
+            // 4. Masukkan IP ke Address List ISOLIR jika ada
+            if (!empty($ip)) {
+                $cleanIp = trim(explode('/', $ip)[0]);
+                $checkList = (new Query('/ip/firewall/address-list/print'))
+                    ->where('list', 'ISOLIR');
+                $existing = $client->query($checkList)->read();
 
-            Log::info("FreeRADIUS: Isolir sukses untuk Subscription #{$subscription->id}.");
+                $alreadyInList = false;
+                foreach ($existing as $entry) {
+                    $entryAddress = isset($entry['address']) ? trim(explode('/', $entry['address'])[0]) : '';
+                    if ($entryAddress === $cleanIp) {
+                        $alreadyInList = true;
+                        break;
+                    }
+                }
+
+                if (!$alreadyInList) {
+                    $addList = (new Query('/ip/firewall/address-list/add'))
+                        ->equal('list', 'ISOLIR')
+                        ->equal('address', $cleanIp)
+                        ->equal('comment', 'Isolir Tagihan: ' . ($username ?? 'Customer #' . $subscription->customer_id));
+                    $client->query($addList)->read();
+                    Log::info("MikroTik: IP {$cleanIp} ditambahkan ke Address List ISOLIR.");
+                }
+            }
+
+            Log::info("MikroTik: Isolir sukses untuk Subscription #{$subscription->id}.");
             return true;
-
         } catch (Throwable $e) {
-            Log::error("FreeRADIUS Exception [disableCustomer]: Gagal memproses isolir: " . $e->getMessage(), [
+            Log::error("MikroTik Exception [disableCustomer]: Gagal menghubungi router: " . $e->getMessage(), [
                 'subscription_id' => $subscription->id,
-                'username'        => $username,
+                'username' => $username,
+                'ip' => $ip,
             ]);
             return false;
         }
@@ -321,13 +375,6 @@ class NetworkService
 
     /**
      * Memutus sesi aktif PPPoE di MikroTik (/ppp/active/remove)
-     * Mekanisme 'kick' agar router memaksa modem ONT pelanggan dial-up ulang
-     * dan membaca atribut terbaru dari database FreeRADIUS.
-     *
-     * @param string $username
-     * @param Subscription|null $subscription
-     * @param Ticket|null $ticket
-     * @return bool
      */
     public function kickActiveSession(string $username, ?Subscription $subscription = null, ?Ticket $ticket = null): bool
     {
@@ -343,96 +390,67 @@ class NetworkService
                 ->where('name', $username);
             $activeSessions = $client->query($printActive)->read();
 
-            if (!empty($activeSessions)) {
-                foreach ($activeSessions as $session) {
-                    if (isset($session['.id'])) {
-                        $kickQuery = (new Query('/ppp/active/remove'))
-                            ->equal('.id', $session['.id']);
-                        $client->query($kickQuery)->read();
-                        Log::info("MikroTik: Sesi aktif PPPoE {$username} diputus (kicked) via API.");
-                    }
+            foreach ($activeSessions as $session) {
+                if (isset($session['.id'])) {
+                    $kickQuery = (new Query('/ppp/active/remove'))
+                        ->equal('.id', $session['.id']);
+                    $client->query($kickQuery)->read();
+                    Log::info("MikroTik: Sesi aktif PPPoE {$username} diputus (kicked) via API.");
                 }
             }
 
             return true;
         } catch (Throwable $e) {
-            // Toleransi kegagalan koneksi fisik router agar tidak menggagalkan mutasi database
             Log::warning("MikroTik [kickActiveSession]: Gagal memutus sesi aktif untuk {$username}: " . $e->getMessage());
             return false;
         }
     }
 
     /**
-     * Cek status koneksi real-time dari database FreeRADIUS (radacct / radreply)
-     * dengan fallback ke API MikroTik jika diperlukan.
-     *
-     * @param string $username
-     * @return array
+     * Cek status koneksi real-time (Uptime, IP, Caller-ID) langsung dari MikroTik
      */
-    public function checkStatus(string $username): array
+    public function checkStatus(string $username, ?Subscription $subscription = null): array
     {
         try {
-            // 1. Cek sesi aktif di radacct (accounting session FreeRADIUS)
-            $activeAcct = RadAcct::where('username', $username)
-                ->whereNull('acctstoptime')
-                ->latest('acctstarttime')
-                ->first();
+            $routerConfig = $subscription ? $this->resolveRouterConfig($subscription) : [];
+            $client = $this->getClient($routerConfig);
 
-            if ($activeAcct) {
-                $isIsolated = RadReply::where('username', $username)
-                    ->where('attribute', 'Mikrotik-Address-List')
-                    ->where('value', 'ISOLIR')
-                    ->exists();
-
-                return [
-                    'status'     => 'online',
-                    'state'      => $isIsolated ? 'isolated' : 'active',
-                    'uptime'     => $activeAcct->acctsessiontime ? gmdate('H:i:s', $activeAcct->acctsessiontime) : '-',
-                    'ip_address' => $activeAcct->framedipaddress ?? '-',
-                    'caller_id'  => $activeAcct->callingstationid ?? '-',
-                ];
-            }
-
-            // 2. Jika tidak ada sesi online di radacct, cek apakah terdaftar di radcheck
-            $existsInRadius = RadCheck::where('username', $username)->exists();
-
-            if ($existsInRadius) {
-                $isIsolated = RadReply::where('username', $username)
-                    ->where('attribute', 'Mikrotik-Address-List')
-                    ->where('value', 'ISOLIR')
-                    ->exists();
-
-                return [
-                    'status'  => 'offline',
-                    'state'   => $isIsolated ? 'isolated' : 'enabled',
-                    'message' => 'Akun terdaftar di FreeRADIUS (Offline)',
-                ];
-            }
-
-            // 3. Fallback: Cek active session langsung di MikroTik jika NAS belum mencatat radacct
-            $client = $this->getClient();
-            $query = (new Query('/ppp/active/print'))->where('name', $username);
+            $query = (new Query('/ppp/active/print'))
+                ->where('name', $username);
             $sessions = $client->query($query)->read();
 
             if (!empty($sessions)) {
                 $session = $sessions[0];
                 return [
-                    'status'     => 'online',
-                    'uptime'     => $session['uptime'] ?? '-',
+                    'status' => 'online',
+                    'uptime' => $session['uptime'] ?? '-',
                     'ip_address' => $session['address'] ?? '-',
-                    'caller_id'  => $session['caller-id'] ?? '-',
+                    'caller_id' => $session['caller-id'] ?? '-',
+                ];
+            }
+
+            $querySecret = (new Query('/ppp/secret/print'))
+                ->where('name', $username);
+            $secrets = $client->query($querySecret)->read();
+
+            if (!empty($secrets)) {
+                $isDisabled = ($secrets[0]['disabled'] ?? 'false') === 'true' || ($secrets[0]['disabled'] ?? false) === true;
+                return [
+                    'status' => 'offline',
+                    'state' => $isDisabled ? 'disabled' : 'enabled',
+                    'profile' => $secrets[0]['profile'] ?? 'default',
                 ];
             }
 
             return [
-                'status'  => 'not_found',
-                'message' => 'Akun PPPoE tidak ditemukan di FreeRADIUS maupun MikroTik',
+                'status' => 'not_found',
+                'message' => 'PPPoE Secret tidak terdaftar di MikroTik',
             ];
         } catch (Throwable $e) {
-            Log::error("FreeRADIUS checkStatus error: " . $e->getMessage());
+            Log::error("MikroTik checkStatus error: " . $e->getMessage());
             return [
-                'status' => 'error',
-                'error'  => $e->getMessage(),
+                'status' => 'router_offline',
+                'error' => $e->getMessage(),
             ];
         }
     }

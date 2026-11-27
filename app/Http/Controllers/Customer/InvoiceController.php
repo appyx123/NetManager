@@ -3,22 +3,26 @@
 namespace App\Http\Controllers\Customer;
 
 use App\Http\Controllers\Controller;
+use App\Jobs\SyncPaidInvoiceHardwareJob;
+use App\Models\Invoice;
+use App\Services\DokuService;
 use Illuminate\Http\Request;
 use Illuminate\Support\Facades\Auth;
-use App\Models\Invoice;
 
 class InvoiceController extends Controller
 {
+    public function __construct(private readonly DokuService $dokuService)
+    {
+    }
+
     public function index()
     {
         $customer = Auth::user()->customer;
         $invoices = [];
 
         if ($customer) {
-            // Ambil tagihan berdasarkan subscription milik customer ini
-            // Eager load subscription dan customer relationships to avoid N+1
             $invoices = Invoice::with('subscription.customer')
-                ->whereHas('subscription', function($query) use ($customer) {
+                ->whereHas('subscription', function ($query) use ($customer) {
                     $query->where('customer_id', $customer->id);
                 })
                 ->latest()
@@ -30,42 +34,36 @@ class InvoiceController extends Controller
 
     public function show(Invoice $invoice)
     {
-        // Eager load relationships to avoid N+1 queries
         $invoice->load('subscription.customer.user');
 
-        // Pastikan invoice ini milik user yang sedang login
         if ($invoice->subscription->customer->user_id !== Auth::id()) {
             abort(403, 'Akses Ditolak.');
         }
 
-        return view('user.billing.show', compact('invoice'));
+        $dokuCheckoutJsUrl = $this->dokuService->checkoutJsUrl();
+
+        return view('user.billing.show', compact('invoice', 'dokuCheckoutJsUrl'));
     }
 
     /**
-     * Handle customer self-service payment via Midtrans Snap.
+     * Handle customer self-service payment via DOKU Checkout.
      */
     public function pay(Request $request, Invoice $invoice)
     {
-        // Validasi kepemilikan invoice
-        $invoice->load('subscription.customer.user');
+        $invoice->load('subscription.customer.user', 'subscription.package');
 
         if ($invoice->subscription->customer->user_id !== Auth::id()) {
             abort(403, 'Akses Ditolak.');
         }
 
-        // Jika sudah lunas, jangan proses lagi
         if ($invoice->status === 'paid') {
             return back()->with('info', 'Tagihan ini sudah berstatus lunas.');
         }
 
-        // Konfigurasi Midtrans SDK
-        \Midtrans\Config::$serverKey = config('services.midtrans.server_key');
-        \Midtrans\Config::$isProduction = (bool) config('services.midtrans.is_production', false);
-        \Midtrans\Config::$isSanitized = (bool) config('services.midtrans.is_sanitized', true);
-        \Midtrans\Config::$is3ds = (bool) config('services.midtrans.is_3ds', true);
+        $hasActivePaymentUrl = !empty($invoice->payment_url)
+            && ($invoice->payment_expired_at === null || $invoice->payment_expired_at->isFuture());
 
-        // Jika snap_token belum pernah dibuat, minta token baru ke Midtrans Snap API
-        if (empty($invoice->snap_token)) {
+        if (!$hasActivePaymentUrl) {
             $customerUser = $invoice->subscription->customer->user ?? Auth::user();
             $customerProfile = $invoice->subscription->customer;
 
@@ -74,56 +72,56 @@ class InvoiceController extends Controller
             $totalAmount = (int) $invoice->amount;
             $installationFee = $totalAmount > $packagePrice ? ($totalAmount - $packagePrice) : 0;
 
-            $itemDetails = [];
+            $lineItems = [];
             if ($packagePrice > 0 && $installationFee > 0) {
-                $itemDetails[] = [
-                    'id'       => 'PKG-' . ($package->id ?? 1),
-                    'price'    => $packagePrice,
+                $lineItems[] = [
+                    'name' => 'Paket: ' . ($package->name ?? 'Internet Service'),
+                    'price' => $packagePrice,
                     'quantity' => 1,
-                    'name'     => 'Paket: ' . ($package->name ?? 'Internet Service'),
                 ];
-                $itemDetails[] = [
-                    'id'       => 'FEE-INST',
-                    'price'    => $installationFee,
+                $lineItems[] = [
+                    'name' => 'Biaya Instalasi / Pasang Baru',
+                    'price' => $installationFee,
                     'quantity' => 1,
-                    'name'     => 'Biaya Instalasi / Pasang Baru',
                 ];
             } else {
-                $itemDetails[] = [
-                    'id'       => 'INV-' . $invoice->id,
-                    'price'    => $totalAmount,
+                $lineItems[] = [
+                    'name' => 'Langganan Internet: ' . ($package->name ?? 'Internet Service'),
+                    'price' => $totalAmount,
                     'quantity' => 1,
-                    'name'     => 'Langganan Internet: ' . ($package->name ?? 'Internet Service'),
                 ];
             }
 
-            $params = [
-                'transaction_details' => [
-                    'order_id' => $invoice->invoice_number,
-                    'gross_amount' => $totalAmount,
-                ],
-                'customer_details' => [
-                    'first_name' => $customerProfile->name ?? $customerUser->name,
-                    'email' => $customerUser->email,
-                    'phone' => $customerProfile->phone_number ?? '',
-                ],
-                'item_details' => $itemDetails,
+            $customerData = [
+                'id' => $customerProfile->customer_code ?? ('CUST-' . $customerProfile->id),
+                'name' => $customerProfile->name ?? $customerUser->name,
+                'email' => $customerUser->email,
+                'phone' => $customerProfile->phone_number ?? '',
+                'address' => $customerProfile->address_installation ?? '',
             ];
 
             try {
-                $snapToken = \Midtrans\Snap::getSnapToken($params);
-                $invoice->update(['snap_token' => $snapToken]);
-            } catch (\Exception $e) {
-                return back()->with('error', 'Gagal memproses pembayaran Midtrans: ' . $e->getMessage());
+                $result = $this->dokuService->createPayment(
+                    $invoice,
+                    $customerData,
+                    $lineItems,
+                    route('client.billing.show', $invoice)
+                );
+
+                $invoice->update([
+                    'payment_url' => $result['payment_url'],
+                    'payment_expired_at' => $result['expired_at'],
+                ]);
+            } catch (\Throwable $e) {
+                return back()->with('error', 'Gagal memproses pembayaran DOKU: ' . $e->getMessage());
             }
         }
 
-        return back()->with('snap_token', $invoice->snap_token);
+        return back()->with('payment_url', $invoice->payment_url);
     }
 
     /**
-     * Sinkronisasi status transaksi langsung dari Midtrans API
-     * (Sangat krusial untuk localhost / dev di mana webhook tidak bisa menembus firewall / private IP)
+     * Sinkronisasi status transaksi langsung dari DOKU Orders API.
      */
     public function checkStatus(Request $request, Invoice $invoice)
     {
@@ -137,37 +135,48 @@ class InvoiceController extends Controller
             return back()->with('info', 'Tagihan ini sudah berstatus lunas.');
         }
 
-        \Midtrans\Config::$serverKey = config('services.midtrans.server_key');
-        \Midtrans\Config::$isProduction = (bool) config('services.midtrans.is_production', false);
-
         try {
-            $status = \Midtrans\Transaction::status($invoice->invoice_number);
-            $transactionStatus = is_object($status) ? $status->transaction_status : ($status['transaction_status'] ?? null);
-            $fraudStatus = is_object($status) ? ($status->fraud_status ?? null) : ($status['fraud_status'] ?? null);
-            $paymentType = is_object($status) ? ($status->payment_type ?? 'midtrans') : ($status['payment_type'] ?? 'midtrans');
+            $response = $this->dokuService->checkStatus($invoice->invoice_number);
 
-            if ($transactionStatus === 'settlement' || ($transactionStatus === 'capture' && $fraudStatus === 'accept')) {
-                $invoice->update([
-                    'status'         => 'paid',
-                    'paid_at'        => now(),
-                    'payment_method' => $paymentType,
-                ]);
-
-                // Dispatch Background Queue Job: Sinkronisasi MikroTik & WhatsApp secara asinkron
-                \App\Jobs\SyncPaidInvoiceHardwareJob::dispatch($invoice);
-
-                return back()->with('info', 'Pembayaran berhasil dikonfirmasi! Tagihan telah lunas.');
-            } elseif (in_array($transactionStatus, ['deny', 'cancel', 'expire'])) {
-                $invoice->update([
-                    'status'     => 'unpaid',
-                    'snap_token' => null,
-                ]);
-                return back()->with('error', 'Pembayaran dibatalkan atau kedaluwarsa. Silakan lakukan pembayaran ulang.');
+            if ($response->status() === 404) {
+                return back()->with('info', 'Transaksi belum tercatat di DOKU. Silakan klik Bayar Tagihan Sekarang.');
             }
 
-            return back()->with('info', 'Status pembayaran di Midtrans: ' . strtoupper($transactionStatus ?? 'Menunggu Pembayaran'));
-        } catch (\Exception $e) {
-            return back()->with('error', 'Gagal memeriksa status dari Midtrans: ' . $e->getMessage());
+            if (!$response->successful()) {
+                $msg = $response->json('error.message') ?? ("HTTP {$response->status()}");
+                return back()->with('error', 'Gagal memeriksa status dari DOKU: ' . $msg);
+            }
+
+            $transactionStatus = strtoupper((string) $response->json('transaction.status', ''));
+            $orderStatus = strtoupper((string) $response->json('order.status', ''));
+            $channelId = $response->json('channel.id') ?: 'doku';
+
+            if ($transactionStatus === 'SUCCESS') {
+                $invoice->update([
+                    'status' => 'paid',
+                    'paid_at' => now(),
+                    'payment_method' => strtolower($channelId),
+                ]);
+
+                SyncPaidInvoiceHardwareJob::dispatch($invoice);
+
+                return back()->with('info', 'Pembayaran berhasil dikonfirmasi! Tagihan telah lunas.');
+            }
+
+            if ($orderStatus === 'ORDER_EXPIRED' || $transactionStatus === 'EXPIRED') {
+                $invoice->update([
+                    'status' => 'unpaid',
+                    'payment_url' => null,
+                    'payment_expired_at' => null,
+                ]);
+
+                return back()->with('error', 'Sesi pembayaran telah kedaluwarsa. Silakan lakukan pembayaran ulang.');
+            }
+
+            $displayStatus = $transactionStatus ?: ($orderStatus ?: 'MENUNGGU PEMBAYARAN');
+            return back()->with('info', 'Status pembayaran di DOKU: ' . $displayStatus);
+        } catch (\Throwable $e) {
+            return back()->with('error', 'Gagal memeriksa status dari DOKU: ' . $e->getMessage());
         }
     }
 }

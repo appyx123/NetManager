@@ -10,7 +10,7 @@ use App\Models\User;
 |--------------------------------------------------------------------------
 */
 // 1. Public
-use App\Http\Controllers\MidtransWebhookController;
+use App\Http\Controllers\DokuWebhookController;
 
 // 2. Admin
 use App\Http\Controllers\Admin\AdminDashboardController;
@@ -67,8 +67,8 @@ Route::match(['get', 'post'], '/register', function () {
     return redirect()->route('login');
 });
 
-// Midtrans Payment Webhook Notification
-Route::post('/midtrans/notification', [MidtransWebhookController::class, 'handleNotification'])->name('midtrans.notification');
+// DOKU Payment Webhook Notification
+Route::post('/doku/notification', [DokuWebhookController::class, 'handleNotification'])->name('doku.notification');
 
 /*
 |--------------------------------------------------------------------------

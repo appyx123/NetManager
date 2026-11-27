@@ -79,7 +79,7 @@ NetManagement is a specialized ISP (Internet Service Provider) management platfo
 
 ### **Customer Portal**
 - 💵 Self-service billing and automated invoice history
-- 💳 Online payments via Midtrans Snap with active polling status reconciliation
+- 💳 Online payments via DOKU Checkout with active polling status reconciliation
 - 🎫 Repair complaint submission with photo upload
 - 🔒 Sandboxed client environment protecting network credentials & staff endpoints
 
@@ -256,7 +256,7 @@ NetManagement/
 | **Admin** 🏢 | 4 | Operations, NOC, billing, customer lifecycle |
 | **Marketing** 📞 | 3 | Leads, customer conversion, sales performance |
 | **Technician** 🔧 | 2 | Dispatch tickets, physical parameters, photo evidence |
-| **Customer** 👤 | 1 | Self-service billing, Midtrans payments, repair tickets |
+| **Customer** 👤 | 1 | Self-service billing, DOKU Checkout payments, repair tickets |
 
 ### **Permission Matrix**
 

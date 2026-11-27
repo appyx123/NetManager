@@ -179,7 +179,7 @@ class SuperAdminDashboardController extends Controller
     }
 
     /**
-     * Memeriksa status konektivitas live ke layanan pihak ketiga (MikroTik, WhatsApp, Midtrans, Database)
+     * Memeriksa status konektivitas live ke layanan pihak ketiga (MikroTik, WhatsApp, DOKU, Database)
      */
     private function getThirdPartyServices(): array
     {
@@ -342,53 +342,49 @@ class SuperAdminDashboardController extends Controller
             ];
         }
 
-        // 4. Midtrans Payment Gateway
+        // 4. DOKU Payment Gateway
         try {
-            $serverKey = config('services.midtrans.server_key');
-            $isProduction = (bool) config('services.midtrans.is_production', false);
+            $dokuService = app(\App\Services\DokuService::class);
+            $isProduction = (bool) config('services.doku.is_production', false);
 
-            if (empty($serverKey)) {
-                $services['midtrans'] = [
-                    'name' => 'Midtrans Payment Gateway',
-                    'description' => 'Server Key belum diatur di environment',
+            if (!$dokuService->isConfigured()) {
+                $services['doku'] = [
+                    'name' => 'DOKU Payment Gateway',
+                    'description' => 'Client ID / Secret Key belum diatur di environment',
                     'status' => 'warning',
                     'badge' => 'UNCONFIGURED',
                     'badge_color' => 'amber',
                     'is_healthy' => false,
                 ];
             } else {
-                $endpoint = $isProduction ? 'https://api.midtrans.com/v2' : 'https://api.sandbox.midtrans.com/v2';
-                $midStart = microtime(true);
-                $response = Http::timeout(5.0)
-                    ->connectTimeout(3.0)
-                    ->withBasicAuth($serverKey, '')
-                    ->get($endpoint . '/netmanager-health-probe/status');
-                $midLatency = round((microtime(true) - $midStart) * 1000);
+                $dokuStart = microtime(true);
+                $response = $dokuService->checkStatus('netmanager-health-probe');
+                $dokuLatency = round((microtime(true) - $dokuStart) * 1000);
 
                 $modeLabel = $isProduction ? 'Production' : 'Sandbox';
 
-                if ($response->status() === 401) {
-                    $services['midtrans'] = [
-                        'name' => 'Midtrans Payment Gateway',
-                        'description' => "Autentikasi Gagal (Server Key Invalid) • {$midLatency}ms",
+                if (in_array($response->status(), [401, 403], true)) {
+                    $services['doku'] = [
+                        'name' => 'DOKU Payment Gateway',
+                        'description' => "Autentikasi Gagal (Client ID / Secret Key Invalid) • {$dokuLatency}ms",
                         'status' => 'error',
                         'badge' => 'AUTH_ERROR',
                         'badge_color' => 'rose',
                         'is_healthy' => false,
                     ];
                 } elseif ($response->status() < 500) {
-                    $services['midtrans'] = [
-                        'name' => 'Midtrans Payment Gateway',
-                        'description' => "Koneksi API {$modeLabel} Aktif • {$midLatency}ms",
+                    $services['doku'] = [
+                        'name' => 'DOKU Payment Gateway',
+                        'description' => "Koneksi API {$modeLabel} Aktif • {$dokuLatency}ms",
                         'status' => 'operational',
                         'badge' => 'CONNECTED',
                         'badge_color' => 'emerald',
                         'is_healthy' => true,
                     ];
                 } else {
-                    $services['midtrans'] = [
-                        'name' => 'Midtrans Payment Gateway',
-                        'description' => "Server Midtrans Merespons {$response->status()} • {$midLatency}ms",
+                    $services['doku'] = [
+                        'name' => 'DOKU Payment Gateway',
+                        'description' => "Server DOKU Merespons {$response->status()} • {$dokuLatency}ms",
                         'status' => 'offline',
                         'badge' => 'DEGRADED',
                         'badge_color' => 'rose',
@@ -397,9 +393,9 @@ class SuperAdminDashboardController extends Controller
                 }
             }
         } catch (\Throwable $e) {
-            $services['midtrans'] = [
-                'name' => 'Midtrans Payment Gateway',
-                'description' => 'Koneksi ke Endpoint API Midtrans Timeout / DNS Gagal',
+            $services['doku'] = [
+                'name' => 'DOKU Payment Gateway',
+                'description' => 'Koneksi ke Endpoint API DOKU Timeout / DNS Gagal',
                 'status' => 'offline',
                 'badge' => 'UNREACHABLE',
                 'badge_color' => 'rose',

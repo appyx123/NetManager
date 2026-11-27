@@ -22,12 +22,14 @@ class Invoice extends Model
         'due_date',
         'paid_at',
         'payment_method',
-        'snap_token',
+        'payment_url',
+        'payment_expired_at',
     ];
 
     protected $casts = [
         'due_date' => 'date',
         'paid_at' => 'datetime',
+        'payment_expired_at' => 'datetime',
     ];
 
     public function subscription()
