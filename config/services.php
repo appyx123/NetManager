@@ -49,6 +49,7 @@ return [
 
     'whatsapp' => [
         'api_url' => env('WA_API_URL', 'http://127.0.0.1:3000'),
+        'token' => env('WA_TOKEN'),
     ],
 
 ];

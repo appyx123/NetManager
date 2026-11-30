@@ -53,7 +53,13 @@ class WhatsappService
             $endpoint = self::getEndpoint();
 
             // Panggilan HTTP POST dengan timeout 5 detik agar fault-tolerant & non-blocking
-            $response = Http::timeout(5)->post($endpoint, [
+            $request = Http::timeout(5);
+            $token = (string) config('services.whatsapp.token', '');
+            if ($token !== '') {
+                $request = $request->withToken($token);
+            }
+
+            $response = $request->post($endpoint, [
                 'number'  => $formattedPhone,
                 'message' => $message,
             ]);

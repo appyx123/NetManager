@@ -71,9 +71,8 @@ jobs:
       - name: Build Assets
         run: npm run build
 
-      - name: Install WhatsApp Service Dependencies
-        working-directory: whatsapp-service
-        run: npm ci
+      - name: Run Test Suite
+        run: php artisan test
 
       - name: Execute Artisan Route & Config Validation
         run: |

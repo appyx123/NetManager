@@ -48,14 +48,10 @@ Panduan resmi untuk menjalankan dan deploy aplikasi **NetManager** secara native
    php artisan storage:link
    ```
 
-6. **Install dependensi Frontend & WhatsApp service:**
+6. **Install dependensi Frontend:**
    ```bash
    npm install
    npm run build
-
-   cd whatsapp-service
-   npm install
-   cd ..
    ```
 
 7. **Menjalankan aplikasi secara native:**
@@ -63,12 +59,10 @@ Panduan resmi untuk menjalankan dan deploy aplikasi **NetManager** secara native
    # Terminal 1: Laravel Web Server
    php artisan serve --port=8000
 
-   # Terminal 2: WhatsApp Gateway Service
-   cd whatsapp-service && npm start
-
-   # Terminal 3: Vite Dev (Opsional jika ingin hot-reload frontend)
+   # Terminal 2: Vite Dev (Opsional jika ingin hot-reload frontend)
    npm run dev
    ```
+   Untuk fitur notifikasi WhatsApp, jalankan repo terpisah `ws-wa-net` lalu set `WA_API_URL` dan `WA_TOKEN` di `.env`.
 
    Akses aplikasi di browser: `http://localhost:8000`
 
@@ -142,7 +136,8 @@ DB_DATABASE=db_netmanager
 DB_USERNAME=netmanager
 DB_PASSWORD=PasswordKuatAnda123!
 
-WA_API_URL=http://127.0.0.1:3000
+WA_API_URL=http://192.168.1.9:3000
+WA_TOKEN=ganti-dengan-token-acak-yang-sama-dengan-ws-wa-net
 ```
 
 ### D. Build & Inisialisasi Aplikasi
@@ -162,23 +157,13 @@ sudo -u www-data php artisan view:cache
 # Build aset frontend
 npm install
 npm run build
-
-# Setup WhatsApp Microservice
-cd /var/www/netmanager/whatsapp-service
-npm install
-cd /var/www/netmanager
 ```
 
-### E. Jalankan Service di Background dengan PM2
+### E. Jalankan Queue Worker di Background dengan PM2
 
-Buat WhatsApp service dan Laravel queue worker berjalan terus secara otomatis:
+Buat Laravel queue worker berjalan terus secara otomatis (WhatsApp Gateway dideploy terpisah menggunakan repo `ws-wa-net`):
 
 ```bash
-# 1. Jalankan WhatsApp Gateway
-cd /var/www/netmanager/whatsapp-service
-pm2 start server.js --name "netmanager-wa"
-
-# 2. Jalankan Laravel Queue Worker
 cd /var/www/netmanager
 pm2 start "php artisan queue:work --sleep=3 --tries=3" --name "netmanager-queue"
 
@@ -186,8 +171,6 @@ pm2 start "php artisan queue:work --sleep=3 --tries=3" --name "netmanager-queue"
 pm2 save
 pm2 startup
 ```
-
-*Untuk scan QR WhatsApp awal: jalankan `pm2 logs netmanager-wa` lalu pindai QR dengan WhatsApp smartphone.*
 
 ### F. Konfigurasi Nginx Web Server
 
@@ -253,15 +236,8 @@ Tambahkan ke crontab server (`sudo crontab -u www-data -e`):
 - **Cek status service background:**
   ```bash
   pm2 status
-  pm2 logs netmanager-wa
   ```
-- **Reset sesi WhatsApp jika corrupt:**
-  ```bash
-  pm2 stop netmanager-wa
-  rm -rf /var/www/netmanager/whatsapp-service/.wwebjs_auth
-  pm2 start netmanager-wa
-  pm2 logs netmanager-wa
-  ```
+- **WhatsApp Gateway (`ws-wa-net`):** kelola di host/repo terpisah (lihat `README.md` di repo `ws-wa-net`).
 - **Clear cache saat deploy update baru:**
   ```bash
   php artisan optimize:clear
