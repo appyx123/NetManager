@@ -88,6 +88,16 @@ class DokuService
             return false;
         }
 
+        // Proteksi replay attack: tolak webhook dengan timestamp di luar jendela ±5 menit
+        try {
+            $parsedTs = Carbon::parse($timestamp);
+            if (abs(now()->timestamp - $parsedTs->timestamp) > 300) {
+                return false;
+            }
+        } catch (\Throwable) {
+            return false;
+        }
+
         $targetPath = '/' . ltrim($request->path(), '/');
         $expectedSignature = $this->generateSignature(
             $requestId,

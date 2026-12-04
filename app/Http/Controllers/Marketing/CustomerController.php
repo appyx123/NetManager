@@ -45,10 +45,11 @@ class CustomerController extends Controller
 
     public function show(Customer $customer)
     {
-        $marketingId = Auth::id();
+        $user = Auth::user();
+        $isAdmin = in_array($user->role, ['admin', 'super_admin'], true);
 
-        // Ensure marketing owns this customer's lead
-        if ($customer->lead && $customer->lead->marketing_id !== $marketingId) {
+        // Marketing hanya boleh mengakses pelanggan dari prospek miliknya sendiri
+        if (!$isAdmin && (!$customer->lead || $customer->lead->marketing_id !== $user->id)) {
             abort(403, 'Unauthorized');
         }
 

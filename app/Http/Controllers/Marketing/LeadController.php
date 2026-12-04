@@ -66,6 +66,12 @@ class LeadController extends Controller
             'customer_image' => 'nullable|image|max:5120',
         ]);
 
+        $package = Package::find($request->package_id);
+        $isAdminOverride = in_array(Auth::user()->role, ['admin', 'super_admin'], true);
+        $installationFee = ($isAdminOverride && $request->filled('installation_fee'))
+            ? (float) preg_replace('/[^0-9]/', '', (string) $request->installation_fee)
+            : (float) ($package?->installation_fee ?? 0);
+
         $ktpPath = null;
         $housePath = null;
         $custPath = null;
@@ -75,7 +81,7 @@ class LeadController extends Controller
             $housePath = $request->file('house_image') ? $request->file('house_image')->store('uploads/house', 'public') : null;
             $custPath = $request->file('customer_image') ? $request->file('customer_image')->store('uploads/customer', 'local') : null;
 
-            $lead = DB::transaction(function () use ($request, $ktpPath, $housePath, $custPath) {
+            $lead = DB::transaction(function () use ($request, $ktpPath, $housePath, $custPath, $installationFee) {
                 return Lead::create([
                     'marketing_id' => Auth::id(),
                     'name' => $request->name,
@@ -98,7 +104,7 @@ class LeadController extends Controller
                     'landmark' => $request->landmark,
                     'coordinates' => $request->coordinates,
                     'package_id' => $request->package_id,
-                    'installation_fee' => $request->filled('installation_fee') ? (float) preg_replace('/[^0-9]/', '', (string) $request->installation_fee) : 0,
+                    'installation_fee' => $installationFee,
                     'promo_code' => $request->promo_code,
                     'status' => 'prospek',
                     'source' => $request->source,
@@ -140,12 +146,17 @@ class LeadController extends Controller
         }
     }
 
+    private function authorizeLeadAccess(Lead $lead): void
+    {
+        if (!in_array(Auth::user()->role, ['admin', 'super_admin'], true) && $lead->marketing_id !== Auth::id()) {
+            abort(403, 'Akses ditolak.');
+        }
+    }
+
     // 4. SHOW: Lihat Detail
     public function show(Lead $lead)
     {
-        if (Auth::user()->role !== 'admin' && Auth::user()->role !== 'super_admin' && $lead->marketing_id !== Auth::id()) {
-            abort(403, 'Akses ditolak.');
-        }
+        $this->authorizeLeadAccess($lead);
 
         // PERUBAHAN PATH VIEW
         return view('marketing.leads.show', compact('lead'));
@@ -154,9 +165,7 @@ class LeadController extends Controller
     // 5. EDIT: Form Edit
     public function edit(Lead $lead)
     {
-        if (Auth::user()->role !== 'admin' && Auth::user()->role !== 'super_admin' && $lead->marketing_id !== Auth::id()) {
-            abort(403);
-        }
+        $this->authorizeLeadAccess($lead);
 
         if ($lead->status === 'aktif') {
             return back()->with('error', 'Data yang sudah menjadi pelanggan tidak dapat diubah.');
@@ -171,6 +180,8 @@ class LeadController extends Controller
     // 6. UPDATE: Simpan Perubahan
     public function update(Request $request, Lead $lead)
     {
+        $this->authorizeLeadAccess($lead);
+
         if ($lead->status === 'aktif') {
             return back()->with('error', 'Data terkunci (sudah dikonversi menjadi pelanggan).');
         }
@@ -179,10 +190,17 @@ class LeadController extends Controller
             'name' => 'required|string',
             'phone' => 'required|string',
             'package_id' => 'required|exists:packages,id',
+            'status' => 'nullable|in:prospek,survey,batal',
             'ktp_image' => 'nullable|image|max:5120',
             'house_image' => 'nullable|image|max:5120',
             'customer_image' => 'nullable|image|max:5120',
         ]);
+
+        $package = Package::find($request->package_id);
+        $isAdminOverride = in_array(Auth::user()->role, ['admin', 'super_admin'], true);
+        $installationFee = ($isAdminOverride && $request->filled('installation_fee'))
+            ? (float) preg_replace('/[^0-9]/', '', (string) $request->installation_fee)
+            : (float) ($package?->installation_fee ?? $lead->installation_fee ?? 0);
 
         $oldKtp = $lead->ktp_image_path;
         $oldHouse = $lead->house_image_path;
@@ -203,7 +221,7 @@ class LeadController extends Controller
                 $newCust = $request->file('customer_image')->store('uploads/customer', 'local');
             }
 
-            DB::transaction(function () use ($request, $lead, $newKtp, $newHouse, $newCust, $oldKtp, $oldHouse, $oldCust) {
+            DB::transaction(function () use ($request, $lead, $newKtp, $newHouse, $newCust, $oldKtp, $oldHouse, $oldCust, $installationFee) {
                 $lead->update([
                     'name' => $request->name,
                     'phone' => $request->phone,
@@ -225,7 +243,7 @@ class LeadController extends Controller
                     'landmark' => $request->landmark,
                     'coordinates' => $request->coordinates,
                     'package_id' => $request->package_id,
-                    'installation_fee' => $request->filled('installation_fee') ? (float) preg_replace('/[^0-9]/', '', (string) $request->installation_fee) : 0,
+                    'installation_fee' => $installationFee,
                     'promo_code' => $request->promo_code,
                     'status' => $request->status ?? $lead->status, // Mengizinkan update status
                     'source' => $request->source,
@@ -313,6 +331,8 @@ class LeadController extends Controller
     // 8. SURVEY: Kirim Permintaan Survey Lapangan ke Teknisi
     public function requestSurvey(Request $request, Lead $lead)
     {
+        $this->authorizeLeadAccess($lead);
+
         if ($lead->status === 'aktif') {
             return back()->with('error', 'Prospek ini sudah menjadi pelanggan aktif.');
         }
@@ -342,6 +362,8 @@ class LeadController extends Controller
 
     public function convertToCustomer(Request $request, Lead $lead)
     {
+        $this->authorizeLeadAccess($lead);
+
         if ($lead->status === 'aktif') {
             return back()->with('error', 'Sudah menjadi pelanggan.');
         }
@@ -366,9 +388,9 @@ class LeadController extends Controller
                     throw new \Exception('Kapasitas ODP target sudah penuh. Silakan pilih ODP lain atau lakukan ekspansi jaringan.');
                 }
 
-                // A. Buat Akun Login User (Password default otomatis: 'password')
+                // A. Buat Akun Login User dengan password acak kriptografis aman
                 $uniqueId = 'CUST-' . strtoupper(Str::random(5));
-                $password = 'password';
+                $password = Str::password(12, letters: true, numbers: true, symbols: false);
 
                 $user = User::create([
                     'name' => $lead->name,

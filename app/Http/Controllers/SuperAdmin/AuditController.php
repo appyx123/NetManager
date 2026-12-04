@@ -52,15 +52,24 @@ class AuditController extends Controller
         }
 
         $logsData = $logs->get();
+        $safeCell = static function ($value): string {
+            $str = (string) ($value ?? '');
+            return preg_match('/^[=+\-@\t\r]/', $str) ? "'" . $str : $str;
+        };
 
-        $csv = "ID,User,Action,IP Address,Created At\n";
-        foreach ($logsData as $log) {
-            $userName = $log->user?->name ?? 'Deleted User';
-            $csv .= "{$log->id},\"{$userName}\",{$log->action},\"{$log->ip_address}\",{$log->created_at}\n";
-        }
-
-        return response()->streamDownload(function () use ($csv) {
-            echo $csv;
-        }, 'audit-logs-' . now()->format('Y-m-d-H-i-s') . '.csv');
+        return response()->streamDownload(function () use ($logsData, $safeCell) {
+            $out = fopen('php://output', 'w');
+            fputcsv($out, ['ID', 'User', 'Action', 'IP Address', 'Created At']);
+            foreach ($logsData as $log) {
+                fputcsv($out, [
+                    $log->id,
+                    $safeCell($log->user?->name ?? 'Deleted User'),
+                    $safeCell($log->action),
+                    $safeCell($log->ip_address),
+                    (string) $log->created_at,
+                ]);
+            }
+            fclose($out);
+        }, 'audit-logs-' . now()->format('Y-m-d-H-i-s') . '.csv', ['Content-Type' => 'text/csv; charset=UTF-8']);
     }
 }

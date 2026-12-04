@@ -26,6 +26,9 @@ class RestrictCustomerPortal
         return $routeName === 'dashboard'
             || $routeName === 'home'
             || $routeName === 'logout'
+            || $routeName === 'profile.show'
+            || $routeName === 'user-password.update'
+            || $routeName === 'user-profile-information.update'
             || $routeName === 'documents.ktp'
             || $routeName === 'documents.customer_photo'
             || str_starts_with((string) $routeName, 'documents.')

@@ -60,6 +60,16 @@ class DokuWebhookController extends Controller
         $channelId = $request->input('channel.id') ?: 'doku';
 
         if ($transactionStatus === 'SUCCESS') {
+            $reportedAmount = $request->input('order.amount');
+            if ($reportedAmount !== null && (int) round((float) $reportedAmount) !== (int) round((float) $invoice->amount)) {
+                Log::error('DOKU Webhook: Amount mismatch detected!', [
+                    'invoice_number' => $invoice->invoice_number,
+                    'expected_amount' => (int) round((float) $invoice->amount),
+                    'reported_amount' => (int) round((float) $reportedAmount),
+                ]);
+                return response()->json(['message' => 'Amount mismatch'], 400);
+            }
+
             $markedPaid = DB::transaction(function () use ($invoice, $channelId): bool {
                 $locked = Invoice::whereKey($invoice->id)->lockForUpdate()->first();
                 if (!$locked || $locked->status === 'paid') {

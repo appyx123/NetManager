@@ -4,6 +4,7 @@ namespace App\Http\Controllers\Admin;
 
 use App\Http\Controllers\Controller;
 use App\Models\Customer;
+use App\Models\RolePermission;
 use App\Models\Subscription;
 use App\Services\NetworkService;
 use Illuminate\Http\Request;
@@ -59,11 +60,24 @@ class CustomerController extends Controller
         return redirect()->route('admin.customers.show', $customer)->with('success', 'Data pelanggan berhasil diperbarui');
     }
 
+    private function ensureCustomerPermission(string $permission): void
+    {
+        $user = Auth::user();
+        if (!$user || $user->role === 'super_admin') {
+            return;
+        }
+        if (RolePermission::where('role', $user->role)->exists() && !$user->hasPermission($permission)) {
+            abort(403, 'Anda tidak memiliki izin untuk aksi pelanggan ini.');
+        }
+    }
+
     public function isolate(Request $request, Customer $customer)
     {
         if ($request->isMethod('get')) {
             return redirect()->route('admin.customers.show', $customer);
         }
+
+        $this->ensureCustomerPermission('customers.isolate');
 
         $reason = $request->validate(['reason' => 'required|string'])['reason'];
 
@@ -103,6 +117,8 @@ class CustomerController extends Controller
         if ($request->isMethod('get')) {
             return redirect()->route('admin.customers.show', $customer);
         }
+
+        $this->ensureCustomerPermission('customers.isolate');
 
         Subscription::where('customer_id', $customer->id)
             ->update(['status' => 'active']);

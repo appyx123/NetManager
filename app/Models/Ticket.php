@@ -120,14 +120,27 @@ class Ticket extends Model
      */
     public function releaseOdpPort(): bool
     {
-        if ($this->odp_id && !$this->odp_released) {
-            $odp = NetworkAsset::find($this->odp_id);
-            if ($odp) {
-                $odp->increment('odp_available_ports');
-            }
-            $this->update(['odp_released' => true]);
-            return true;
+        if (!$this->odp_id || $this->odp_released) {
+            return false;
         }
-        return false;
+
+        return \Illuminate\Support\Facades\DB::transaction(function (): bool {
+            $lockedTicket = self::whereKey($this->id)->lockForUpdate()->first();
+            if (!$lockedTicket || !$lockedTicket->odp_id || $lockedTicket->odp_released) {
+                return false;
+            }
+
+            $odp = NetworkAsset::whereKey($lockedTicket->odp_id)->lockForUpdate()->first();
+            if ($odp) {
+                $maxCap = (int) ($odp->port_capacity ?? 0);
+                if ($maxCap <= 0 || (int) $odp->odp_available_ports < $maxCap) {
+                    $odp->increment('odp_available_ports');
+                }
+            }
+
+            $lockedTicket->update(['odp_released' => true]);
+            $this->odp_released = true;
+            return true;
+        });
     }
 }

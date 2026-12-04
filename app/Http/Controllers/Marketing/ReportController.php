@@ -212,15 +212,20 @@ class ReportController extends Controller
             fputcsv($output, ['DATA PROSPEK & PELANGGAN']);
             fputcsv($output, ['No', 'Nama Lengkap', 'Nomor Telepon', 'Email', 'Paket Layanan', 'Tipe', 'Alamat', 'Status Pipeline', 'Tanggal Terdaftar']);
 
+            $safeCell = static function ($value): string {
+                $str = (string) ($value ?? '');
+                return preg_match('/^[=+\-@\t\r]/', $str) ? "'" . $str : $str;
+            };
+
             foreach ($leads as $index => $lead) {
                 fputcsv($output, [
                     $index + 1,
-                    $lead->name,
-                    "'" . $lead->phone,
-                    $lead->email ?? '-',
-                    $lead->package?->name ?? '-',
+                    $safeCell($lead->name),
+                    "'" . ltrim((string) $lead->phone, "'"),
+                    $safeCell($lead->email ?? '-'),
+                    $safeCell($lead->package?->name ?? '-'),
                     strtoupper($lead->customer_type ?? 'Personal'),
-                    $lead->address ?? '-',
+                    $safeCell($lead->address ?? '-'),
                     ucfirst($lead->status ?? 'Prospek'),
                     $lead->created_at ? $lead->created_at->format('d-m-Y H:i') : '-',
                 ]);

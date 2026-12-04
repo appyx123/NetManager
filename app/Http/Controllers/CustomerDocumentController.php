@@ -3,27 +3,53 @@
 namespace App\Http\Controllers;
 
 use App\Models\Lead;
+use App\Models\Ticket;
 use Illuminate\Http\Request;
 use Illuminate\Support\Facades\Auth;
 use Illuminate\Support\Facades\Storage;
 
 class CustomerDocumentController extends Controller
 {
+    private function authorizeDocumentAccess(Lead $lead): void
+    {
+        /** @var \App\Models\User $user */
+        $user = Auth::user();
+
+        if (in_array($user->role, ['super_admin', 'admin'], true)) {
+            return;
+        }
+
+        if ($user->role === 'marketing' && $lead->marketing_id === $user->id) {
+            return;
+        }
+
+        if ($user->role === 'technician') {
+            $hasAssignedTicket = Ticket::where('technician_id', $user->id)
+                ->where(function ($q) use ($lead) {
+                    $q->where('lead_id', $lead->id);
+                    if ($lead->customer) {
+                        $q->orWhere('customer_id', $lead->customer->id);
+                    }
+                })
+                ->exists();
+            if ($hasAssignedTicket) {
+                return;
+            }
+        }
+
+        if ($user->role === 'customer' && $user->customer?->lead_id === $lead->id) {
+            return;
+        }
+
+        abort(403, 'Akses Ditolak. Anda tidak memiliki izin untuk melihat dokumen ini.');
+    }
+
     /**
      * Tampilkan berkas KTP secara aman bagi user yang terotentikasi dan memiliki izin.
      */
     public function showKtp(Lead $lead)
     {
-        /** @var \App\Models\User $user */
-        $user = Auth::user();
-
-        // Hanya staf operasional atau customer pemilik lead bersangkutan
-        $isStaff = in_array($user->role, ['super_admin', 'admin', 'marketing', 'technician']);
-        $isOwner = ($user->role === 'customer' && $user->customer?->lead_id === $lead->id);
-
-        if (!$isStaff && !$isOwner) {
-            abort(403, 'Akses Ditolak. Anda tidak memiliki izin untuk melihat dokumen ini.');
-        }
+        $this->authorizeDocumentAccess($lead);
 
         if (empty($lead->ktp_image_path)) {
             abort(404, 'Dokumen KTP tidak ditemukan pada lead ini.');
@@ -47,16 +73,7 @@ class CustomerDocumentController extends Controller
      */
     public function showCustomerPhoto(Lead $lead)
     {
-        /** @var \App\Models\User $user */
-        $user = Auth::user();
-
-        // Hanya staf operasional atau customer pemilik lead bersangkutan
-        $isStaff = in_array($user->role, ['super_admin', 'admin', 'marketing', 'technician']);
-        $isOwner = ($user->role === 'customer' && $user->customer?->lead_id === $lead->id);
-
-        if (!$isStaff && !$isOwner) {
-            abort(403, 'Akses Ditolak. Anda tidak memiliki izin untuk melihat dokumen ini.');
-        }
+        $this->authorizeDocumentAccess($lead);
 
         if (empty($lead->customer_image_path)) {
             abort(404, 'Foto calon pelanggan tidak ditemukan pada lead ini.');

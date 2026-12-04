@@ -57,8 +57,8 @@ class RoleAccessController extends Controller
                 'leads.manage' => 'Kelola Lead',
             ],
             'technician' => [
-                'tickets.view' => 'Lihat Ticket',
-                'tickets.manage' => 'Kelola Ticket',
+                'tasks.view' => 'Lihat Tugas Teknisi',
+                'tasks.execute' => 'Eksekusi Tugas Teknisi',
             ],
         ];
     }

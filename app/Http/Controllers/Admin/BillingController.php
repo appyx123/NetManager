@@ -3,12 +3,15 @@
 namespace App\Http\Controllers\Admin;
 
 use App\Http\Controllers\Controller;
+use App\Models\AuditLog;
 use App\Models\Invoice;
+use App\Models\RolePermission;
 use App\Models\Subscription;
 use App\Services\NetworkService;
 use App\Services\WhatsappService;
 use Illuminate\Http\Request;
 use Illuminate\Support\Facades\Artisan;
+use Illuminate\Support\Facades\Auth;
 use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Facades\Log;
 use Illuminate\Support\Str;
@@ -75,9 +78,22 @@ class BillingController extends Controller
         return view('admin.billing.index', compact('invoices', 'stats'));
     }
 
+    private function ensureBillingPermission(string $permission): void
+    {
+        $user = Auth::user();
+        if (!$user || $user->role === 'super_admin') {
+            return;
+        }
+        if (RolePermission::where('role', $user->role)->exists() && !$user->hasPermission($permission)) {
+            abort(403, 'Anda tidak memiliki izin untuk aksi billing ini.');
+        }
+    }
+
     // 1b. Form Buat Tagihan Manual
     public function create()
     {
+        $this->ensureBillingPermission('billing.create');
+
         $subscriptions = Subscription::with(['customer.user', 'package'])
             ->whereIn('status', ['active', 'isolated'])
             ->whereHas('customer')
@@ -90,6 +106,8 @@ class BillingController extends Controller
     // 1c. Simpan Tagihan Manual
     public function store(Request $request)
     {
+        $this->ensureBillingPermission('billing.create');
+
         $validated = $request->validate([
             'subscription_id' => 'required|exists:subscriptions,id',
             'amount' => 'required|numeric|min:1',
@@ -104,15 +122,32 @@ class BillingController extends Controller
             'due_date' => $validated['due_date'],
         ]);
 
+        AuditLog::create([
+            'user_id' => Auth::id(),
+            'action' => 'invoice_created_manual',
+            'description' => "Admin membuat tagihan manual {$invoice->invoice_number} sebesar Rp " . number_format((float) $invoice->amount, 0, ',', '.'),
+            'ip_address' => $request->ip(),
+            'details' => ['invoice_id' => $invoice->id, 'subscription_id' => $invoice->subscription_id, 'amount' => (float) $invoice->amount],
+        ]);
+
         return redirect()->route('admin.billing.show', $invoice->id)
             ->with('success', "Tagihan {$invoice->invoice_number} berhasil dibuat.");
     }
 
     // 1d. Trigger Generate Tagihan Bulanan
-    public function generateMonthly()
+    public function generateMonthly(Request $request)
     {
+        $this->ensureBillingPermission('billing.create');
+
         Artisan::call('billing:generate-monthly', ['--notify' => true]);
         $output = trim(Artisan::output());
+
+        AuditLog::create([
+            'user_id' => Auth::id(),
+            'action' => 'billing_generate_monthly',
+            'description' => 'Admin memicu generate tagihan bulanan: ' . ($output ?: 'selesai'),
+            'ip_address' => $request->ip(),
+        ]);
 
         return back()->with('success', $output ?: 'Proses generate tagihan bulanan selesai.');
     }
@@ -131,8 +166,8 @@ class BillingController extends Controller
             return back()->with('error', 'Tagihan ini sudah lunas.');
         }
 
-        // 1. Eksekusi pembaruan status database secara atomik
-        DB::transaction(function () use ($invoice) {
+        // 1. Eksekusi pembaruan status database secara atomik + rekam AuditLog finansial
+        DB::transaction(function () use ($invoice, $request) {
             $invoice->update([
                 'status' => 'paid',
                 'paid_at' => now(),
@@ -145,6 +180,18 @@ class BillingController extends Controller
                     $invoice->subscription->customer->update(['is_isolated' => false]);
                 }
             }
+
+            AuditLog::create([
+                'user_id' => Auth::id(),
+                'action' => 'invoice_marked_paid_manual',
+                'description' => "Admin menandai tagihan {$invoice->invoice_number} (Rp " . number_format((float) $invoice->amount, 0, ',', '.') . ') LUNAS secara manual.',
+                'ip_address' => $request->ip(),
+                'details' => [
+                    'invoice_id' => $invoice->id,
+                    'invoice_number' => $invoice->invoice_number,
+                    'amount' => (float) $invoice->amount,
+                ],
+            ]);
         });
 
         // 2. Aktifkan Router MikroTik jika pelanggan sebelumnya terisolir (di luar DB transaction)
@@ -216,7 +263,24 @@ class BillingController extends Controller
             $data['payment_expired_at'] = null;
         }
 
+        $oldAmount = (float) $invoice->amount;
+        $oldStatus = $invoice->status;
+
         $invoice->update($data);
+
+        AuditLog::create([
+            'user_id' => Auth::id(),
+            'action' => 'invoice_updated_manual',
+            'description' => "Admin mengubah tagihan {$invoice->invoice_number}: nominal {$oldAmount} -> {$data['amount']}, status {$oldStatus} -> {$data['status']}.",
+            'ip_address' => $request->ip(),
+            'details' => [
+                'invoice_id' => $invoice->id,
+                'old_amount' => $oldAmount,
+                'new_amount' => (float) $data['amount'],
+                'old_status' => $oldStatus,
+                'new_status' => $data['status'],
+            ],
+        ]);
 
         return redirect()->route('admin.billing.show', $invoice->id)->with('success', 'Data tagihan berhasil diperbarui oleh Admin.');
     }

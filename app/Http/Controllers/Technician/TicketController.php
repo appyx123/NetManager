@@ -41,6 +41,11 @@ class TicketController extends Controller
      */
     public function show(Ticket $ticket)
     {
+        // Teknisi hanya boleh melihat tiket yang masih open atau sudah ditugaskan kepadanya
+        if ($ticket->status !== 'open' && $ticket->technician_id !== Auth::id()) {
+            abort(403, 'Akses Ditolak. Tiket ini milik teknisi lain.');
+        }
+
         // Pastikan relasi dimuat
         $ticket->load(['customer', 'customer.user']);
 
@@ -122,6 +127,11 @@ class TicketController extends Controller
     public function processUpdate(Request $request, Ticket $ticket)
     {
         abort_unless($ticket->technician_id === Auth::id(), 403);
+
+        if (in_array($ticket->status, ['resolved', 'closed'], true)) {
+            return redirect()->route('technician.process.index')
+                ->with('error', 'Tiket yang sudah selesai tidak dapat diubah ulang.');
+        }
 
         $validated = $request->validate([
             'survey_status' => 'nullable|string|max:100',

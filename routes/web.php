@@ -68,7 +68,9 @@ Route::match(['get', 'post'], '/register', function () {
 });
 
 // DOKU Payment Webhook Notification
-Route::post('/doku/notification', [DokuWebhookController::class, 'handleNotification'])->name('doku.notification');
+Route::post('/doku/notification', [DokuWebhookController::class, 'handleNotification'])
+    ->middleware('throttle:60,1')
+    ->name('doku.notification');
 
 /*
 |--------------------------------------------------------------------------
@@ -240,8 +242,12 @@ Route::middleware(['auth:sanctum', config('jetstream.auth_session'), 'verified']
         // Pembayaran & Tagihan
         Route::get('/billing', [InvoiceController::class, 'index'])->name('billing.index');
         Route::get('/billing/{invoice}', [InvoiceController::class, 'show'])->name('billing.show');
-        Route::post('/billing/{invoice}/pay', [InvoiceController::class, 'pay'])->name('billing.pay');
-        Route::post('/billing/{invoice}/check-status', [InvoiceController::class, 'checkStatus'])->name('billing.checkStatus');
+        Route::post('/billing/{invoice}/pay', [InvoiceController::class, 'pay'])
+            ->middleware('throttle:10,1')
+            ->name('billing.pay');
+        Route::post('/billing/{invoice}/check-status', [InvoiceController::class, 'checkStatus'])
+            ->middleware('throttle:10,1')
+            ->name('billing.checkStatus');
 
 
         // Pengajuan / Keluhan (Statis berdasarkan views)

@@ -3,12 +3,17 @@
 /vendor
 /whatsapp-service/node_modules
 
-# Environment
+# Environment & Secrets
 .env
-.env.backup
-.env.production
-.env.local
-.env.*.local
+.env.*
+!.env.example
+*.pem
+*.key
+*.p12
+*.sql
+*.sql.gz
+/database/*.sqlite
+/database/*.sqlite-journal
 
 # Storage & Uploads
 /storage/*.key
@@ -17,7 +22,10 @@
 /public/build
 /public/hot
 
-# Ignore uploaded dynamic files, preserve directory structures via .gitignore
+# Ignore uploaded dynamic & PII files, preserve directory structures via .gitignore
+/storage/app/uploads/*
+/storage/app/private/*
+!/storage/app/private/.gitignore
 /storage/app/public/uploads/*
 !/storage/app/public/uploads/.gitignore
 /storage/app/public/uploads/**/*
