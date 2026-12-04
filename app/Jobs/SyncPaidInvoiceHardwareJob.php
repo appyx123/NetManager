@@ -53,13 +53,21 @@ class SyncPaidInvoiceHardwareJob implements ShouldQueue
 
         Log::info("SyncPaidInvoiceHardwareJob: Memulai sinkronisasi perangkat keras untuk Invoice #{$invoice->invoice_number}");
 
-        // 1. Aktivasi / Un-isolate PPPoE di Router MikroTik
+        // 1. Aktivasi / Un-isolate PPPoE di Router MikroTik (lempar exception bila gagal agar queue retry jalan)
         if ($invoice->subscription) {
-            try {
-                $networkService->enableCustomer($invoice->subscription);
+            if (!empty($invoice->subscription->pppoe_username)) {
+                $activated = $networkService->enableCustomer($invoice->subscription);
+                if (!$activated) {
+                    throw new \RuntimeException(
+                        "Gagal mengaktifkan PPPoE di MikroTik untuk Subscription #{$invoice->subscription->id} (Invoice #{$invoice->invoice_number})."
+                    );
+                }
                 Log::info("SyncPaidInvoiceHardwareJob: Layanan PPPoE diaktifkan di MikroTik untuk Subscription #{$invoice->subscription->id}.");
-            } catch (Throwable $e) {
-                Log::error("SyncPaidInvoiceHardwareJob: Gagal mengaktifkan router MikroTik untuk Subscription #{$invoice->subscription->id}: " . $e->getMessage());
+            } else {
+                $invoice->subscription->update(['status' => 'active']);
+                if ($invoice->subscription->customer) {
+                    $invoice->subscription->customer->update(['is_isolated' => false]);
+                }
             }
         }
 

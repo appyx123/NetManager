@@ -7,6 +7,17 @@
                     <h2 class="text-3xl font-extrabold text-transparent bg-clip-text bg-gradient-to-r from-white to-slate-400 tracking-tight">Manajemen Tagihan</h2>
                     <p class="text-slate-400 mt-2 font-medium">Pantau arus kas, verifikasi pelunasan pelanggan, dan kelola tagihan ISP Anda.</p>
                 </div>
+                <div class="flex flex-wrap items-center gap-2">
+                    <form action="{{ route('admin.billing.generateMonthly') }}" method="POST" onsubmit="return confirm('Generate tagihan bulanan untuk seluruh langganan aktif yang belum ditagih bulan ini?')">
+                        @csrf
+                        <button type="submit" class="px-4 py-2.5 rounded-xl text-xs font-bold bg-slate-900 border border-slate-700 text-slate-200 hover:border-amber-500/50 hover:text-amber-300 transition-all">
+                            Generate Bulan Ini
+                        </button>
+                    </form>
+                    <a href="{{ route('admin.billing.create') }}" class="px-4 py-2.5 rounded-xl text-xs font-bold bg-amber-500 hover:bg-amber-400 text-slate-950 shadow-md transition-all">
+                        + Buat Tagihan
+                    </a>
+                </div>
             </div>
 
             <!-- Statistics Cards -->

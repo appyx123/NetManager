@@ -4,11 +4,14 @@ namespace App\Http\Controllers\Admin;
 
 use App\Http\Controllers\Controller;
 use App\Models\Invoice;
+use App\Models\Subscription;
 use App\Services\NetworkService;
 use App\Services\WhatsappService;
 use Illuminate\Http\Request;
+use Illuminate\Support\Facades\Artisan;
 use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Facades\Log;
+use Illuminate\Support\Str;
 use Throwable;
 
 class BillingController extends Controller
@@ -70,6 +73,48 @@ class BillingController extends Controller
         ];
 
         return view('admin.billing.index', compact('invoices', 'stats'));
+    }
+
+    // 1b. Form Buat Tagihan Manual
+    public function create()
+    {
+        $subscriptions = Subscription::with(['customer.user', 'package'])
+            ->whereIn('status', ['active', 'isolated'])
+            ->whereHas('customer')
+            ->latest()
+            ->get();
+
+        return view('admin.billing.create', compact('subscriptions'));
+    }
+
+    // 1c. Simpan Tagihan Manual
+    public function store(Request $request)
+    {
+        $validated = $request->validate([
+            'subscription_id' => 'required|exists:subscriptions,id',
+            'amount' => 'required|numeric|min:1',
+            'due_date' => 'required|date',
+        ]);
+
+        $invoice = Invoice::create([
+            'subscription_id' => $validated['subscription_id'],
+            'invoice_number' => 'INV-' . now()->format('Ymd') . '-' . strtoupper(Str::random(6)),
+            'amount' => $validated['amount'],
+            'status' => 'unpaid',
+            'due_date' => $validated['due_date'],
+        ]);
+
+        return redirect()->route('admin.billing.show', $invoice->id)
+            ->with('success', "Tagihan {$invoice->invoice_number} berhasil dibuat.");
+    }
+
+    // 1d. Trigger Generate Tagihan Bulanan
+    public function generateMonthly()
+    {
+        Artisan::call('billing:generate-monthly', ['--notify' => true]);
+        $output = trim(Artisan::output());
+
+        return back()->with('success', $output ?: 'Proses generate tagihan bulanan selesai.');
     }
 
     // 2. Tampilkan Detail Tagihan (Invoice)
@@ -144,19 +189,31 @@ class BillingController extends Controller
     // Simpan Perubahan Tagihan
     public function update(Request $request, Invoice $invoice)
     {
-        $request->validate([
+        $validated = $request->validate([
             'amount' => 'required|numeric|min:0',
             'due_date' => 'required|date',
             'status' => 'required|in:unpaid,paid',
+            'paid_at' => 'nullable|date',
         ]);
 
-        $data = $request->except(['_token', '_method']);
+        $amountChanged = (float) $validated['amount'] !== (float) $invoice->amount;
+        $data = [
+            'amount' => $validated['amount'],
+            'due_date' => $validated['due_date'],
+            'status' => $validated['status'],
+        ];
 
         // Jika diubah jadi lunas tapi tanggal bayar kosong, otomatis isi dengan hari ini
-        if ($data['status'] === 'paid' && empty($data['paid_at'])) {
-            $data['paid_at'] = now();
-        } elseif ($data['status'] === 'unpaid') {
-            $data['paid_at'] = null; // Kosongkan tanggal bayar jika diubah kembali ke belum lunas
+        if ($data['status'] === 'paid') {
+            $data['paid_at'] = $validated['paid_at'] ?? $invoice->paid_at ?? now();
+        } else {
+            $data['paid_at'] = null;
+        }
+
+        // Reset link DOKU lama agar pelanggan tidak membayar nominal lama yang sudah berubah
+        if ($amountChanged || $data['status'] === 'unpaid') {
+            $data['payment_url'] = null;
+            $data['payment_expired_at'] = null;
         }
 
         $invoice->update($data);

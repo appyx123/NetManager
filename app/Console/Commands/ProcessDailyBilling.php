@@ -116,7 +116,17 @@ class ProcessDailyBilling extends Command
             }
 
             try {
-                // Database updates wrapped in transaction
+                // Nonaktifkan akses di MikroTik terlebih dulu agar DB tidak desync saat router gagal dihubungi
+                if (!empty($subscription->pppoe_username)) {
+                    $routerIsolated = $networkService->disableCustomer($subscription);
+                    if (!$routerIsolated) {
+                        Log::warning("ProcessDailyBilling: MikroTik gagal mengisolir Subscription #{$subscription->id} (Invoice #{$invoice->invoice_number}); akan dicoba ulang pada jadwal berikutnya.");
+                        $this->warn("Deferred isolation for Customer #{$customer->id} (router unreachable/failed).");
+                        continue;
+                    }
+                }
+
+                // Pastikan status DB & AuditLog tercatat atomik
                 DB::transaction(function () use ($customer, $subscription, $invoice) {
                     $customer->update(['is_isolated' => true]);
                     $subscription->update(['status' => 'isolated']);
@@ -133,9 +143,6 @@ class ProcessDailyBilling extends Command
                         ],
                     ]);
                 });
-
-                // Disable access on MikroTik router
-                $networkService->disableCustomer($subscription);
 
                 // Send isolation notice via WhatsApp
                 $whatsappService->sendIsolationNotice($invoice);

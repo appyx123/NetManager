@@ -6,6 +6,7 @@ use App\Jobs\SyncPaidInvoiceHardwareJob;
 use App\Models\Invoice;
 use App\Services\DokuService;
 use Illuminate\Http\Request;
+use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Facades\Log;
 
 class DokuWebhookController extends Controller
@@ -59,15 +60,29 @@ class DokuWebhookController extends Controller
         $channelId = $request->input('channel.id') ?: 'doku';
 
         if ($transactionStatus === 'SUCCESS') {
-            $invoice->update([
-                'status' => 'paid',
-                'paid_at' => now(),
-                'payment_method' => strtolower($channelId),
-            ]);
+            $markedPaid = DB::transaction(function () use ($invoice, $channelId): bool {
+                $locked = Invoice::whereKey($invoice->id)->lockForUpdate()->first();
+                if (!$locked || $locked->status === 'paid') {
+                    return false;
+                }
+
+                $locked->update([
+                    'status' => 'paid',
+                    'paid_at' => now(),
+                    'payment_method' => strtolower($channelId),
+                ]);
+
+                return true;
+            });
+
+            if (!$markedPaid) {
+                Log::info("DOKU Webhook: Invoice #{$invoice->invoice_number} was already marked paid concurrently. Skipping duplicate dispatch.");
+                return response()->json(['message' => 'Already processed'], 200);
+            }
 
             Log::info("DOKU Webhook: Invoice #{$invoice->invoice_number} successfully marked as PAID via {$channelId}.");
 
-            SyncPaidInvoiceHardwareJob::dispatch($invoice);
+            SyncPaidInvoiceHardwareJob::dispatch($invoice->fresh());
             Log::info("DOKU Webhook: SyncPaidInvoiceHardwareJob dispatched for Invoice #{$invoice->invoice_number}.");
         } elseif ($orderStatus === 'ORDER_EXPIRED' || $transactionStatus === 'EXPIRED') {
             $invoice->update([

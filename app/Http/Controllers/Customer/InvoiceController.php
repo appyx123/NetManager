@@ -8,6 +8,7 @@ use App\Models\Invoice;
 use App\Services\DokuService;
 use Illuminate\Http\Request;
 use Illuminate\Support\Facades\Auth;
+use Illuminate\Support\Facades\DB;
 
 class InvoiceController extends Controller
 {
@@ -152,13 +153,24 @@ class InvoiceController extends Controller
             $channelId = $response->json('channel.id') ?: 'doku';
 
             if ($transactionStatus === 'SUCCESS') {
-                $invoice->update([
-                    'status' => 'paid',
-                    'paid_at' => now(),
-                    'payment_method' => strtolower($channelId),
-                ]);
+                $markedPaid = DB::transaction(function () use ($invoice, $channelId): bool {
+                    $locked = Invoice::whereKey($invoice->id)->lockForUpdate()->first();
+                    if (!$locked || $locked->status === 'paid') {
+                        return false;
+                    }
 
-                SyncPaidInvoiceHardwareJob::dispatch($invoice);
+                    $locked->update([
+                        'status' => 'paid',
+                        'paid_at' => now(),
+                        'payment_method' => strtolower($channelId),
+                    ]);
+
+                    return true;
+                });
+
+                if ($markedPaid) {
+                    SyncPaidInvoiceHardwareJob::dispatch($invoice->fresh());
+                }
 
                 return back()->with('info', 'Pembayaran berhasil dikonfirmasi! Tagihan telah lunas.');
             }

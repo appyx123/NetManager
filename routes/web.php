@@ -150,6 +150,9 @@ Route::middleware(['auth:sanctum', config('jetstream.auth_session'), 'verified']
 
         // Billing
         Route::get('/billing', [BillingController::class, 'index'])->name('billing.index');
+        Route::get('/billing/create', [BillingController::class, 'create'])->name('billing.create');
+        Route::post('/billing', [BillingController::class, 'store'])->name('billing.store');
+        Route::post('/billing/generate-monthly', [BillingController::class, 'generateMonthly'])->name('billing.generateMonthly');
         Route::get('/billing/{invoice}', [BillingController::class, 'show'])->name('billing.show');
         Route::get('/billing/{invoice}/edit', [BillingController::class, 'edit'])->name('billing.edit');
         Route::put('/billing/{invoice}', [BillingController::class, 'update'])->name('billing.update');

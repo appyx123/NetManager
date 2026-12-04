@@ -225,16 +225,10 @@ class NetworkService
             return false;
         }
 
-        // 1. Update status database utama
-        $subscription->update(['status' => 'active']);
-        if ($subscription->customer) {
-            $subscription->customer->update(['is_isolated' => false]);
-        }
-
         try {
             $client = $this->getClient($this->resolveRouterConfig($subscription));
 
-            // 2. Aktifkan PPPoE Secret (disabled=no)
+            // 1. Aktifkan PPPoE Secret (disabled=no)
             $printSecret = (new Query('/ppp/secret/print'))
                 ->where('name', $username);
             $secrets = $client->query($printSecret)->read();
@@ -249,7 +243,7 @@ class NetworkService
                 }
             }
 
-            // 3. Hapus IP dari Address List ISOLIR jika ada
+            // 2. Hapus IP dari Address List ISOLIR jika ada
             if (!empty($ip)) {
                 $cleanIp = trim(explode('/', $ip)[0]);
                 $checkList = (new Query('/ip/firewall/address-list/print'))
@@ -265,6 +259,12 @@ class NetworkService
                         Log::info("MikroTik: IP {$cleanIp} dihapus dari Address List ISOLIR.");
                     }
                 }
+            }
+
+            // 3. Sinkronkan status database hanya setelah router berhasil diperbarui
+            $subscription->update(['status' => 'active']);
+            if ($subscription->customer) {
+                $subscription->customer->update(['is_isolated' => false]);
             }
 
             Log::info("MikroTik: Aktivasi sukses untuk Subscription #{$subscription->id}.");
@@ -297,16 +297,10 @@ class NetworkService
             return false;
         }
 
-        // 1. Update status database utama
-        $subscription->update(['status' => 'isolated']);
-        if ($subscription->customer) {
-            $subscription->customer->update(['is_isolated' => true]);
-        }
-
         try {
             $client = $this->getClient($this->resolveRouterConfig($subscription));
 
-            // 2. Nonaktifkan PPPoE Secret (disabled=yes)
+            // 1. Nonaktifkan PPPoE Secret (disabled=yes)
             $printSecret = (new Query('/ppp/secret/print'))
                 ->where('name', $username);
             $secrets = $client->query($printSecret)->read();
@@ -321,7 +315,7 @@ class NetworkService
                 }
             }
 
-            // 3. Putus sesi aktif PPPoE agar perubahan langsung berlaku
+            // 2. Putus sesi aktif PPPoE agar perubahan langsung berlaku
             $printActive = (new Query('/ppp/active/print'))
                 ->where('name', $username);
             $activeSessions = $client->query($printActive)->read();
@@ -335,7 +329,7 @@ class NetworkService
                 }
             }
 
-            // 4. Masukkan IP ke Address List ISOLIR jika ada
+            // 3. Masukkan IP ke Address List ISOLIR jika ada
             if (!empty($ip)) {
                 $cleanIp = trim(explode('/', $ip)[0]);
                 $checkList = (new Query('/ip/firewall/address-list/print'))
@@ -359,6 +353,12 @@ class NetworkService
                     $client->query($addList)->read();
                     Log::info("MikroTik: IP {$cleanIp} ditambahkan ke Address List ISOLIR.");
                 }
+            }
+
+            // 4. Sinkronkan status database hanya setelah router berhasil mengisolir
+            $subscription->update(['status' => 'isolated']);
+            if ($subscription->customer) {
+                $subscription->customer->update(['is_isolated' => true]);
             }
 
             Log::info("MikroTik: Isolir sukses untuk Subscription #{$subscription->id}.");
