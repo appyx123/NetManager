@@ -41,6 +41,7 @@ class RouterController extends Controller
             $validated['api_username'] = null;
             $validated['api_password'] = null;
             $validated['api_port'] = null;
+            $validated['odp_available_ports'] = (int) $validated['port_capacity'];
         }
 
         NetworkAsset::create($validated);
@@ -79,6 +80,14 @@ class RouterController extends Controller
             $validated['api_username'] = null;
             $validated['api_password'] = null;
             $validated['api_port'] = null;
+
+            $oldCap = (int) ($router->port_capacity ?? 0);
+            $newCap = (int) $validated['port_capacity'];
+            if ($oldCap === 0 && (int) ($router->odp_available_ports ?? 0) === 0) {
+                $validated['odp_available_ports'] = $newCap;
+            } elseif ($newCap !== $oldCap) {
+                $validated['odp_available_ports'] = max(0, (int) $router->odp_available_ports + ($newCap - $oldCap));
+            }
         }
 
         $router->update($validated);
