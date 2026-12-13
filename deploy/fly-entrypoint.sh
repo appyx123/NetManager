@@ -12,6 +12,12 @@ mkdir -p \
 chown -R www-data:www-data /var/www/html/storage /var/www/html/bootstrap/cache
 ln -sfn /var/www/html/storage/app/public /var/www/html/public/storage
 
+# Jika dipanggil dengan argumen (mis. Fly release_command: php artisan migrate --force),
+# langsung jalankan perintah tersebut lalu keluar tanpa menyalakan supervisord/tailscale.
+if [ "$#" -gt 0 ]; then
+    exec "$@"
+fi
+
 # Opsional: sambungkan ke mesh Tailscale agar Fly.io dapat menjangkau stb (ws-wa-net) & MikroTik lokal
 if [ -n "${TAILSCALE_AUTHKEY:-}" ]; then
     mkdir -p /var/run/tailscale /var/lib/tailscale
