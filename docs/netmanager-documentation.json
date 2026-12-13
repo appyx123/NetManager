@@ -1,0 +1,701 @@
+{
+  "meta": {
+    "project_name": "NetManager",
+    "organization": "PT. Mandiri Global Data",
+    "companion_service": "ws-wa-net (WhatsApp Gateway Microservice)",
+    "document_version": "1.0.0",
+    "generated_at": "2026-12-10T14:16:58+08:00",
+    "timezone": "Asia/Makassar (WITA / UTC+8)",
+    "production_url": "https://perisaiumi.web.id",
+    "repositories": {
+      "web_app": "https://github.com/appyx123/NetManager",
+      "whatsapp_gateway": "https://github.com/appyx123/ws-wa-net"
+    }
+  },
+  "overview": {
+    "summary": "NetManager adalah sistem manajemen operasional ISP (Internet Service Provider) terintegrasi berbasis Laravel 11 untuk mengelola siklus hidup pelanggan secara menyeluruh: akuisisi prospek (CRM Marketing), survei kelayakan & alokasi port ODP, tiket instalasi & gangguan teknisi, provisioning PPPoE otomatis ke MikroTik RouterOS, penagihan bulanan otomatis, pembayaran online DOKU Checkout, isolir/aktivasi otomatis, notifikasi WhatsApp, serta audit keamanan.",
+    "business_model": "Pasang Dulu, Baru Bayar (Install-First, Pay-to-Activate): setelah instalasi fisik selesai, PPPoE secret dibuat di MikroTik dalam status disabled (isolated) sampai tagihan perdana dilunasi via DOKU atau konfirmasi manual Admin.",
+    "core_modules": [
+      "Manajemen Prospek & Konversi Pelanggan (Marketing)",
+      "Manajemen Aset Jaringan: Router MikroTik, OLT, AP, dan ODP dengan pelacakan kuota port otomatis",
+      "Bursa Tiket & Meja Kerja Teknisi (Survey, Instalasi, Repair)",
+      "Provisioning PPPoE & Isolir Otomatis ke MikroTik RouterOS API",
+      "Billing Otomatis Bulanan, Pengingat Jatuh Tempo (H-3, H-1, H-0), & Pembayaran DOKU Checkout",
+      "Portal Pelanggan (Client Portal) untuk cek status, bayar tagihan, ubah profil/password, dan lapor gangguan",
+      "Notifikasi WhatsApp Asinkron via Microservice ws-wa-net",
+      "RBAC (Role-Based Access Control), Audit Log Finansial/Operasional, Laporan & Export CSV, serta Maintenance"
+    ],
+    "tech_stack": {
+      "backend": "Laravel 11 (PHP ^8.2), Jetstream, Livewire 3, Sanctum, Fortify",
+      "frontend": "Blade, Tailwind CSS 3, Vite 5",
+      "database": "MariaDB 10.11 (produksi) / SQLite in-memory (testing)",
+      "queue_and_scheduler": "Laravel Database Queue Worker + Artisan Scheduler (schedule:work)",
+      "network_integration": "evilfreelancer/routeros-api-php ^1.7 (MikroTik RouterOS 7.22 CHR API)",
+      "payment_gateway": "DOKU Checkout API v1 + Orders Status API v1 + Webhook HMAC-SHA256",
+      "whatsapp_gateway": "Node.js 20 + Express 4 + whatsapp-web.js + Chromium sistem (Puppeteer)",
+      "deployment": "Docker Compose (appyx) + Systemd native (stb) + Cloudflare Tunnel (HTTPS)"
+    },
+    "deployment_topology": {
+      "pattern": "Split-Host (2 Server)",
+      "hosts": [
+        {
+          "name": "appyx",
+          "lan_ip": "192.168.1.11",
+          "tailscale_ip": "100.69.126.108",
+          "architecture": "x86_64",
+          "role": "Application, Database, Queue, Scheduler, Ingress Tunnel, & MikroTik CHR",
+          "services": [
+            "netmanager-nginx-1 (Nginx 1.27 Alpine, port 80, healthcheck /up)",
+            "netmanager-app-1 (PHP 8.2-FPM, OPcache aktif)",
+            "netmanager-db-1 (MariaDB 10.11, volume db_data)",
+            "netmanager-queue-1 (php artisan queue:work --sleep=3 --tries=3 --max-time=3600)",
+            "netmanager-scheduler-1 (php artisan schedule:work)",
+            "netmanager-cloudflared-1 (Cloudflare Tunnel -> http://nginx:80)",
+            "mikrotik-chr (RouterOS 7.22 CHR, API port 8728, Winbox 8291, WebFig 8081)"
+          ]
+        },
+        {
+          "name": "stb",
+          "lan_ip": "192.168.1.9",
+          "tailscale_ip": "100.68.249.96",
+          "architecture": "ARM64 (always-on)",
+          "role": "WhatsApp Gateway 24/7 agar sesi WhatsApp Web tetap hidup",
+          "services": [
+            "ws-wa-net.service (Node.js + Chromium 156 arm64 di /mnt/private/apps/ws-wa-net, port 3000, diakses dari appyx lewat Tailscale terenkripsi WireGuard)"
+          ]
+        }
+      ]
+    }
+  },
+  "roles_and_accounts": {
+    "registration_policy": {
+      "self_registration_enabled": false,
+      "behavior": "Route GET/POST /register dinonaktifkan dan langsung redirect ke /login.",
+      "how_accounts_are_created": {
+        "customer": "Akun pelanggan dibuat otomatis oleh sistem saat Marketing/Admin mengonversi Prospek (Lead) menjadi Pelanggan. Sistem menghasilkan password acak 12 karakter yang aman secara kriptografis (Str::password(12)) lalu mengirimkannya ke WhatsApp pelanggan serta menampilkannya sekali di flash session.",
+        "staff": "Akun staf (super_admin, admin, marketing, technician) hanya dapat dibuat dan dikelola oleh Super Admin melalui menu Manajemen Pegawai (/superadmin/users)."
+      }
+    },
+    "roles": [
+      {
+        "role": "super_admin",
+        "label": "Super Admin",
+        "dashboard_route": "/superadmin/dashboard",
+        "bypass_all_gates": true,
+        "capabilities": [
+          "Monitoring kesehatan real-time: Database, MikroTik RouterOS, WhatsApp Gateway, dan DOKU API",
+          "CRUD akun pegawai, ubah role/status aktif, reset password acak 12 karakter (tercatat AuditLog)",
+          "Mengatur matriks izin dinamis (Role & Permissions) untuk Admin, Marketing, Teknisi",
+          "CRUD Master Data Area layanan",
+          "Melihat & export CSV Audit Log (dengan sanitasi formula injection)",
+          "Maintenance: Mode Pemeliharaan (bypass secret acak 24 karakter), Clear Cache, Optimize, lihat 64KB ekor log harian, bersihkan log",
+          "Memiliki akses penuh ke seluruh area Admin & Marketing"
+        ]
+      },
+      {
+        "role": "admin",
+        "label": "Admin Operasional",
+        "dashboard_route": "/admin/dashboard",
+        "default_permissions": [
+          "dashboard.view",
+          "customers.view",
+          "customers.edit",
+          "customers.isolate",
+          "packages.manage",
+          "billing.view",
+          "billing.create",
+          "reports.view"
+        ],
+        "capabilities": [
+          "Mengelola data pelanggan, melakukan isolir manual & aktivasi manual (sinkron MikroTik + AuditLog)",
+          "CRUD Paket Internet (nama, kecepatan Mbps, harga bulanan, biaya instalasi)",
+          "CRUD Aset Jaringan (Router, OLT, AP, ODP) + uji koneksi API MikroTik + otomatis inisialisasi kuota port ODP",
+          "Manajemen Tagihan: lihat, buat tagihan manual, picu generate tagihan bulanan, edit tagihan (otomatis reset link DOKU jika nominal berubah), tandai lunas manual (otomatis aktifkan MikroTik + kirim WA + AuditLog)",
+          "Mengelola seluruh Tiket & Prospek (termasuk override biaya instalasi)",
+          "Melihat Laporan Pelanggan, Tunggakan, Pendapatan, Log Aktivasi, Log Isolir, serta export CSV Log Aktivitas"
+        ]
+      },
+      {
+        "role": "marketing",
+        "label": "Staf Marketing",
+        "dashboard_route": "/marketing/dashboard",
+        "default_permissions": [
+          "leads.view",
+          "leads.manage"
+        ],
+        "capabilities": [
+          "Input prospek baru (data pribadi/bisnis, alamat, koordinat, paket, upload KTP privat, foto rumah, foto pelanggan)",
+          "Edit & hapus prospek miliknya sendiri selama belum berstatus aktif (terproteksi anti-IDOR)",
+          "Mengajukan permintaan Survey Lokasi ke Teknisi",
+          "Mengonversi prospek miliknya menjadi Pelanggan dengan validasi kapasitas port ODP",
+          "Melihat daftar & detail pelanggan hasil akuisisinya sendiri",
+          "Melihat laporan KPI konversi & export CSV laporan kinerja marketing"
+        ],
+        "restrictions": [
+          "Tidak dapat mengedit, menghapus, mengajukan survey, atau mengonversi lead milik marketing lain (HTTP 403)",
+          "Tidak dapat mengubah biaya instalasi di luar tarif paket (hanya Admin/Super Admin yang dapat override)",
+          "Tidak dapat mengakses dokumen KTP/foto pelanggan milik marketing lain"
+        ]
+      },
+      {
+        "role": "technician",
+        "label": "Teknisi Lapangan",
+        "dashboard_route": "/technician/dashboard",
+        "default_permissions": [
+          "tasks.view",
+          "tasks.execute"
+        ],
+        "capabilities": [
+          "Melihat Bursa Pekerjaan (tiket berstatus open: survey, installation, repair)",
+          "Mengambil/mengklaim tiket secara atomik (lockForUpdate agar tidak bentrok dengan teknisi lain)",
+          "Mengerjakan tiket di Meja Kerja: mengisi Form Survey (rekomendasi ODP & port), Form Instalasi (panjang kabel, merk, MAC, dBm, bukti foto -> otomatis provisioning PPPoE ke MikroTik), dan Form Repair",
+          "Melihat riwayat pekerjaan yang telah diselesaikan"
+        ],
+        "restrictions": [
+          "Hanya dapat melihat detail tiket open atau tiket yang ditugaskan kepadanya",
+          "Tiket berstatus resolved/closed terkunci dan tidak dapat di-submit ulang",
+          "Hanya dapat mengakses dokumen KTP/foto untuk lead/pelanggan yang tiketnya ditugaskan kepadanya"
+        ]
+      },
+      {
+        "role": "customer",
+        "label": "Pelanggan (Client Portal)",
+        "dashboard_route": "/client/dashboard",
+        "default_permissions": [
+          "portal.view",
+          "billing.pay",
+          "complaints.create"
+        ],
+        "capabilities": [
+          "Melihat dashboard status langganan (aktif/terisolir), paket, dan tagihan belum dibayar",
+          "Membayar tagihan secara mandiri via DOKU Checkout (VA, QRIS, E-Wallet, dll.) & memeriksa status pembayaran",
+          "Membuat & memantau pengaduan gangguan (kategori, prioritas, deskripsi, foto bukti)",
+          "Mengakses halaman Profil (/user/profile) untuk mengganti kata sandi sendiri",
+          "Melihat dokumen KTP & foto milik dirinya sendiri"
+        ],
+        "restrictions": [
+          "Diblokir oleh middleware RestrictCustomerPortal dari seluruh halaman staf (HTTP 403)",
+          "Tidak dapat melihat/membayar tagihan atau pengaduan milik pelanggan lain (HTTP 403/404)"
+        ]
+      }
+    ],
+    "seeded_default_accounts": {
+      "security_warning": "Seluruh akun seeder awal menggunakan password 'password'. WAJIB diganti sebelum operasional produksi publik!",
+      "accounts": [
+        { "email": "owner@netmanager.local", "role": "super_admin", "name": "justrifkyy (Super Admin)", "protected_from_delete": true },
+        { "email": "superadmin@netmanager.local", "role": "super_admin", "name": "Super Admin NetManager" },
+        { "email": "admin@netmanager.local", "role": "admin", "name": "Admin Operasional" },
+        { "email": "marketing@netmanager.local", "role": "marketing", "name": "Staf Marketing", "marketing_code": "PROMO2026" },
+        { "email": "teknisi@netmanager.local", "role": "technician", "name": "Teknisi Lapangan" },
+        { "email": "technician@netmanager.local", "role": "technician", "name": "Field Technician" }
+      ]
+    }
+  },
+  "architecture_and_components": {
+    "models": [
+      { "name": "User", "table": "users", "purpose": "Akun autentikasi untuk seluruh role (super_admin, admin, marketing, technician, customer) dengan status is_active dan dukungan 2FA Jetstream." },
+      { "name": "MasterArea", "table": "master_areas", "purpose": "Wilayah layanan ISP (kode & nama area)." },
+      { "name": "Package", "table": "packages", "purpose": "Paket layanan internet (nama, speed_mbps, price bulanan, installation_fee, is_active)." },
+      { "name": "NetworkAsset", "table": "network_assets", "purpose": "Perangkat jaringan: Router, OLT, AP, ODP. Menyimpan kredensial API MikroTik terenkripsi (cast encrypted) serta port_capacity & odp_available_ports untuk ODP." },
+      { "name": "Lead", "table": "leads", "purpose": "Data calon pelanggan/prospek, status pipeline (prospek, survey, instalasi, aktif, batal), rekomendasi ODP, dan path dokumen KTP/foto." },
+      { "name": "Customer", "table": "customers", "purpose": "Profil pelanggan aktif/terisolir (customer_code, phone_number, address_installation, coordinates, is_isolated)." },
+      { "name": "Subscription", "table": "subscriptions", "purpose": "Langganan aktif/isolated yang mengikat Customer, Package, Router, kredensial PPPoE (pppoe_username, pppoe_password), IP, installation_date, dan billing_due_date." },
+      { "name": "Invoice", "table": "invoices", "purpose": "Tagihan perdana dan bulanan (invoice_number unik, amount, status unpaid/paid, due_date, paid_at, payment_method, payment_url, payment_expired_at)." },
+      { "name": "Ticket", "table": "tickets", "purpose": "Tiket lapangan (type: survey, installation, repair; status: open, assigned, in_progress, resolved, closed) termasuk pelepasan kuota ODP atomik via releaseOdpPort()." },
+      { "name": "AuditLog", "table": "audit_logs", "purpose": "Jejak audit aksi sistem & staf (user_id, action, description, ip_address, details JSON)." },
+      { "name": "RolePermission", "table": "role_permissions", "purpose": "Pemetaan permission dinamis per role untuk Gate Laravel." },
+      { "name": "Notification", "table": "notifications", "purpose": "Catatan notifikasi sistem." }
+    ],
+    "services": [
+      {
+        "name": "NetworkService",
+        "file": "app/Services/NetworkService.php",
+        "methods": [
+          "getClient(): koneksi ke MikroTik RouterOS API",
+          "resolveRouterConfig(): resolusi router spesifik subscription/tiket dengan fallback ke .env",
+          "addCustomer(): auto-provision /ppp/profile (rate-limit Mbps) & tambah/update /ppp/secret (caller-id MAC, profile, remote-address, disabled)",
+          "enableCustomer(): aktifkan /ppp/secret disabled=no + hapus IP dari address-list ISOLIR -> baru update DB status=active",
+          "disableCustomer(): nonaktifkan /ppp/secret disabled=yes + kick /ppp/active/remove + tambah IP ke address-list ISOLIR -> baru update DB status=isolated",
+          "kickActiveSession(): putus sesi aktif PPPoE",
+          "checkStatus(): baca status real-time online/offline/not_found/router_offline dari MikroTik"
+        ]
+      },
+      {
+        "name": "DokuService",
+        "file": "app/Services/DokuService.php",
+        "methods": [
+          "generateSignature(): tanda tangan HMAC-SHA256 standar DOKU Jokul/Checkout (Client-Id, Request-Id, Request-Timestamp, Request-Target, Digest)",
+          "verifyWebhookSignature(): validasi Client-Id, jendela waktu ±300 detik (anti-replay), dan HMAC-SHA256 constant-time (hash_equals)",
+          "createPayment(): memanggil POST /checkout/v1/payment dan mengembalikan payment_url + expired_at",
+          "checkStatus(): memanggil GET /orders/v1/status/{invoiceNumber}"
+        ]
+      },
+      {
+        "name": "WhatsappService",
+        "file": "app/Services/WhatsappService.php",
+        "methods": [
+          "send(): kirim HTTP POST ke {WA_API_URL}/send-message dengan header Authorization: Bearer {WA_TOKEN} (timeout 5 detik, fault-tolerant)",
+          "sendAccountCreated(), sendInvoiceNotification(), sendBillingReminder(H-3/H-1/H-0), sendPaymentSuccess(), sendIsolationNotice(), sendTicketUpdate()"
+        ]
+      }
+    ],
+    "background_jobs_and_schedules": {
+      "jobs": [
+        {
+          "name": "SyncPaidInvoiceHardwareJob",
+          "tries": 3,
+          "backoff_seconds": [10, 30, 60],
+          "purpose": "Dipicu asinkron setelah invoice lunas via DOKU. Mengaktifkan PPPoE di MikroTik (melempar RuntimeException jika gagal agar queue retry jalan), lalu mengirim WA bukti pelunasan."
+        },
+        {
+          "name": "SendEmailNotification",
+          "purpose": "Job pengiriman notifikasi email asinkron melalui queue database."
+        }
+      ],
+      "scheduled_commands": [
+        {
+          "command": "billing:generate-monthly --notify",
+          "schedule": "Setiap hari pukul 00:00 WITA (withoutOverlapping)",
+          "purpose": "Menerbitkan tagihan bulanan secara idempoten (INV-YYYYMM-SUB{id}) untuk langganan aktif/terisolir yang belum ditagih pada bulan berjalan + kirim notifikasi WA."
+        },
+        {
+          "command": "billing:process-daily",
+          "schedule": "Setiap hari pukul 00:01 WITA (withoutOverlapping)",
+          "purpose": "Kirim pengingat WA H-3, H-1, H-0 jatuh tempo, dan isolir otomatis pelanggan lewat jatuh tempo (router diisolir dulu; jika router gagal, isolir DB ditunda untuk dicoba ulang besok)."
+        }
+      ]
+    },
+    "whatsapp_gateway_api": {
+      "service": "ws-wa-net",
+      "host": "stb (Tailscale: http://100.68.249.96:3000)",
+      "endpoints": [
+        { "method": "GET", "path": "/status", "auth": "None (internal LAN/Tailscale healthcheck)", "response": "{ service, status: 'ready'|'not_ready', message }" },
+        { "method": "POST", "path": "/send-message", "auth": "Header Authorization: Bearer <WA_TOKEN> (wajib saat NODE_ENV=production)", "body": "{ number, message }", "responses": "200 success | 400 invalid body | 401 unauthorized | 503 not_ready | 500 error" }
+      ],
+      "resilience": "Reconnect exponential backoff (5s -> 10s -> 20s -> 40s -> max 60s), systemd Restart=on-failure, sesi persisten di /mnt/private/apps/ws-wa-net/.wwebjs_auth."
+    }
+  },
+  "routes_catalog": {
+    "public": [
+      { "method": "GET", "path": "/", "name": "home", "description": "Landing page (otomatis redirect ke /client/dashboard jika login sebagai customer)" },
+      { "method": "GET", "path": "/up", "name": "health", "description": "Healthcheck Laravel (HTTP 200)" },
+      { "method": "GET/POST", "path": "/login", "name": "login", "description": "Login Fortify (rate limit 5/menit)" },
+      { "method": "GET/POST", "path": "/register", "name": null, "description": "Dinonaktifkan — redirect ke /login" },
+      { "method": "POST", "path": "/doku/notification", "name": "doku.notification", "middleware": ["throttle:60,1", "csrf-exempt"], "description": "Webhook server-to-server DOKU (HMAC-SHA256 + validasi timestamp ±5 menit + validasi nominal)" }
+    ],
+    "authenticated_common": [
+      { "method": "GET", "path": "/dashboard", "name": "dashboard", "description": "Gatekeeper redirect otomatis ke dashboard sesuai role" },
+      { "method": "GET", "path": "/user/profile", "name": "profile.show", "description": "Profil & ganti password (terbuka juga untuk pelanggan)" },
+      { "method": "GET", "path": "/documents/ktp/{lead}", "name": "documents.ktp", "description": "Akses dokumen KTP privat (dibatasi per pemilik/role terkait)" },
+      { "method": "GET", "path": "/documents/customer-photo/{lead}", "name": "documents.customer_photo", "description": "Akses foto pelanggan privat (dibatasi per pemilik/role terkait)" }
+    ],
+    "super_admin_zone": {
+      "prefix": "/superadmin",
+      "middleware": "role:super_admin",
+      "routes": [
+        "GET /dashboard (superadmin.dashboard)",
+        "RESOURCE /users except show (superadmin.users.*)",
+        "POST /users/{user}/reset-password (superadmin.users.resetPassword)",
+        "GET /roles, POST /roles/permissions (superadmin.roles.*)",
+        "GET /master, POST /master/areas, PUT/DELETE /master/areas/{area} (superadmin.master.*)",
+        "GET /audits, GET /audits/export, GET /audits/{log} (superadmin.audits.*)",
+        "GET /maintenance, POST /maintenance/mode, /clear-cache, /optimize, /backup, GET /maintenance/logs, POST /maintenance/clear-logs (superadmin.maintenance.*)"
+      ]
+    },
+    "admin_zone": {
+      "prefix": "/admin",
+      "middleware": "role:admin,super_admin",
+      "routes": [
+        "GET /dashboard (admin.dashboard)",
+        "GET /customers/search, RESOURCE /customers except create,store,destroy (admin.customers.*)",
+        "POST /customers/{customer}/isolate & /activate (admin.customers.isolate, activate)",
+        "RESOURCE /packages (admin.packages.*)",
+        "RESOURCE /routers + POST /routers/{router}/test (admin.routers.*)",
+        "GET /billing, GET /billing/create, POST /billing, POST /billing/generate-monthly, GET /billing/{invoice}, GET /billing/{invoice}/edit, PUT /billing/{invoice}, POST /billing/{invoice}/mark-as-paid (admin.billing.*)",
+        "GET /reports, /reports/customers, /reports/arrears, /reports/revenue, /reports/activation-log, /reports/isolation-log (admin.reports.*)",
+        "GET /logs, GET /logs/export, GET /logs/{log} (admin.logs.*)",
+        "GET /profile, POST /profile/update, POST /profile/password (admin.profile.*)",
+        "RESOURCE /tickets + PATCH /tickets/{ticket}/status (admin.tickets.*)",
+        "RESOURCE /leads + POST /leads/bulk-import + PATCH /leads/{lead}/status (admin.leads.*)"
+      ]
+    },
+    "marketing_zone": {
+      "prefix": "/marketing",
+      "middleware": "role:marketing,super_admin,admin",
+      "routes": [
+        "GET /dashboard (marketing.dashboard)",
+        "RESOURCE /leads (marketing.leads.*)",
+        "POST /leads/{lead}/survey (marketing.leads.survey)",
+        "POST /leads/{lead}/convert (marketing.leads.convert)",
+        "GET /customers, GET /customers/{customer} (marketing.customers.*)",
+        "GET /reports, GET /reports/export (marketing.reports.*)",
+        "GET /profile (marketing.profile.index)"
+      ]
+    },
+    "technician_zone": {
+      "prefix": "/technician",
+      "middleware": "role:technician",
+      "routes": [
+        "GET /dashboard (technician.dashboard)",
+        "GET /open-tickets, GET /open-tickets/{ticket}, POST /open-tickets/{ticket}/take (technician.ticket.*)",
+        "GET /my-tasks, GET /my-tasks/{ticket}, PUT /my-tasks/{ticket} (technician.process.*)",
+        "GET /history (technician.history.index)",
+        "GET /profile (technician.profile)"
+      ]
+    },
+    "customer_zone": {
+      "prefix": "/client",
+      "middleware": "role:customer",
+      "routes": [
+        "GET /dashboard (client.dashboard)",
+        "GET /billing, GET /billing/{invoice} (client.billing.index, show)",
+        "POST /billing/{invoice}/pay [throttle:10,1] (client.billing.pay)",
+        "POST /billing/{invoice}/check-status [throttle:10,1] (client.billing.checkStatus)",
+        "GET /complaints, GET /complaints/create, POST /complaints, GET /complaints/{ticket} (client.complaints.*)"
+      ]
+    }
+  },
+  "business_workflows": [
+    {
+      "id": "WF-01",
+      "name": "Pendaftaran Pelanggan Baru sampai Aktivasi Internet",
+      "actors": ["Admin", "Marketing", "Teknisi", "Pelanggan", "Sistem (DOKU + MikroTik + WA)"],
+      "steps": [
+        "1. Pra-syarat: Admin memastikan Paket Layanan, Router MikroTik, dan minimal 1 ODP dengan kapasitas port tersedia sudah terdaftar di /admin/routers.",
+        "2. Pendaftaran Prospek: Marketing login dan mengisi form Prospek Baru (/marketing/leads/create) termasuk foto KTP/rumah/pelanggan dan pilihan paket. Status Lead = 'prospek'.",
+        "3. Permintaan Survey: Marketing klik 'Ajukan Survey' pada prospek -> sistem membuat Tiket Survey (status 'open') dan mengubah status Lead menjadi 'survey'.",
+        "4. Eksekusi Survey: Teknisi mengambil tiket survey di /technician/open-tickets, membuka form di /technician/my-tasks, menilai kelayakan, memilih rekomendasi ODP + Port, lalu simpan -> tiket 'resolved' dan rekomendasi ODP tersimpan otomatis ke Lead.",
+        "5. Konversi ke Pelanggan: Marketing klik 'Konversi' pada prospek dan memilih ODP + Port. Sistem secara atomik (DB transaction + lockForUpdate): mengurangi sisa port ODP (-1), membuat akun User Pelanggan (password acak 12 karakter), membuat Customer (is_isolated=true), membuat Tiket Instalasi (open), membuat Subscription (isolated), menerbitkan Invoice Perdana (harga paket + biaya pasang, jatuh tempo H+7), dan mengirim kredensial login ke WhatsApp pelanggan.",
+        "6. Pemasangan Fisik & Provisioning MikroTik: Teknisi mengklaim & menyelesaikan Tiket Instalasi (input panjang kabel, merk perangkat, MAC address, sinyal dBm, foto bukti). Sistem otomatis membuat/memperbarui /ppp/profile (rate-limit sesuai Mbps) dan /ppp/secret di MikroTik CHR dalam keadaan disabled=yes (terisolir sambil menunggu pembayaran).",
+        "7. Pembayaran Pelanggan via DOKU: Pelanggan login di /login menggunakan kredensial yang diterima, membuka /client/billing/{id}, klik 'Bayar Tagihan Sekarang' -> sistem memanggil DOKU Checkout API dan mengarahkan ke halaman pembayaran DOKU.",
+        "8. Webhook & Aktivasi Otomatis: Setelah pembayaran berhasil, DOKU mengirim POST /doku/notification. NetManager memverifikasi HMAC-SHA256, timestamp (±5 menit), dan kecocokan nominal, menandai invoice 'paid' (atomic lock), lalu mendorong SyncPaidInvoiceHardwareJob ke queue. Queue worker mengaktifkan /ppp/secret disabled=no di MikroTik, menghapus IP dari address-list ISOLIR, mengubah DB menjadi active/is_isolated=false, dan mengirim WA konfirmasi lunas."
+      ]
+    },
+    {
+      "id": "WF-02",
+      "name": "Penagihan Bulanan Otomatis, Pengingat, & Isolir Tunggakan",
+      "actors": ["Scheduler Otomatis", "MikroTik", "WhatsApp Gateway"],
+      "steps": [
+        "1. Pukul 00:00 WITA setiap hari: billing:generate-monthly --notify memeriksa seluruh Subscription aktif/isolated yang belum memiliki invoice di bulan berjalan, membuat INV-YYYYMM-SUB{id} secara idempoten dengan tanggal jatuh tempo mengikuti siklus pelanggan (clamped akhir bulan), dan mengirim WA pemberitahuan tagihan.",
+        "2. Pukul 00:01 WITA setiap hari: billing:process-daily mengirim pengingat WA untuk tagihan unpaid jatuh tempo H-3, H-1, dan H-0.",
+        "3. Untuk tagihan unpaid yang sudah melewati due_date (< hari ini) dan pelanggan belum terisolir: sistem mengisolir PPPoE di MikroTik dulu (disabled=yes, kick sesi aktif, tambah IP ke address-list ISOLIR). Jika MikroTik berhasil, DB diubah menjadi isolated/is_isolated=true, AuditLog dicatat, dan WA isolir dikirim. Jika router gagal dihubungi, status DB tetap belum terisolir agar dicoba ulang otomatis pada jadwal berikutnya."
+      ]
+    },
+    {
+      "id": "WF-03",
+      "name": "Isolir Manual, Pembukaan Manual, & Pelunasan Tunai Admin",
+      "actors": ["Admin Operasional"],
+      "steps": [
+        "1. Isolir Manual: Admin membuka detail pelanggan -> klik Isolir + isi alasan -> MikroTik langsung memutus sesi PPPoE & disable secret, DB terupdate, dan AuditLog tercatat.",
+        "2. Pembukaan Manual: Admin klik Aktifkan -> MikroTik mengaktifkan secret & menghapus address-list ISOLIR, DB aktif kembali, dan AuditLog tercatat.",
+        "3. Pelunasan Tunai Manual: Admin membuka tagihan di /admin/billing/{id} -> klik Tandai Lunas -> invoice menjadi paid (method: manual_admin), AuditLog finansial tercatat, MikroTik diaktifkan kembali, dan WA bukti lunas dikirim."
+      ]
+    },
+    {
+      "id": "WF-04",
+      "name": "Pengaduan Gangguan & Perbaikan",
+      "actors": ["Pelanggan", "Teknisi", "Admin"],
+      "steps": [
+        "1. Pelanggan login ke /client/complaints/create, memilih kategori (network_slow, installation_issue, billing_issue, other), prioritas, deskripsi, dan foto opsional -> sistem membuat tiket type='repair' status='open'.",
+        "2. Teknisi melihat tiket di Bursa Pekerjaan (/technician/open-tickets), klik Ambil Tugas -> status 'assigned'.",
+        "3. Teknisi membuka form di Meja Kerja -> status 'in_progress' -> setelah perbaikan selesai, mengisi catatan teknis & bukti -> status 'resolved' (terkunci permanen)."
+      ]
+    }
+  ],
+  "testing_suite": {
+    "automated_tests_in_repo": {
+      "total_test_files": 20,
+      "run_command_netmanager": "php artisan test",
+      "run_command_whatsapp": "node --test",
+      "files": [
+        { "file": "tests/Feature/LeadSurveyAndOdpValidationTest.php", "scope": "Survey lead, validasi ODP penuh, pengurangan kuota saat konversi, rekomendasi ODP dari survey, pelepasan kuota ODP saat instalasi gagal." },
+        { "file": "tests/Feature/PppoeNetworkServiceTest.php", "scope": "Mock RouterOS Client untuk addCustomer (profile + secret), disableCustomer (disable + kick active), enableCustomer, dan checkStatus." },
+        { "file": "tests/Feature/DokuPaymentFlowTest.php", "scope": "Pembuatan link DOKU Checkout & pengecekan status DOKU Orders API." },
+        { "file": "tests/Feature/SyncPaidInvoiceHardwareJobTest.php", "scope": "Dispatch queue job dari webhook DOKU, idempotency webhook ganda, penolakan signature invalid, dan pembersihan payment_url saat ORDER_EXPIRED." },
+        { "file": "tests/Feature/BillingReliabilityTest.php", "scope": "Idempotency billing:generate-monthly (termasuk tanggal 31 -> 28 Feb), retry exception saat MikroTik gagal di job, penundaan isolir DB saat router gagal, dan reset payment_url saat admin edit nominal." },
+        { "file": "tests/Feature/SecurityHardeningTest.php", "scope": "Anti-IDOR Marketing, password acak pelanggan + akses profil, scoping KTP PII, kunci tiket resolved, penolakan amount mismatch & stale timestamp webhook DOKU, dan AuditLog finansial." },
+        { "file": "tests/Feature/RolePermissionGateTest.php", "scope": "SuperAdmin bypass & enforcement RolePermission via Gate." },
+        { "file": "tests/Feature/CustomerPortalAccessTest.php", "scope": "Redirect root pelanggan ke /client/dashboard." },
+        { "file": "tests/Unit/WhatsappServiceTest.php", "scope": "Pengiriman header Authorization: Bearer WA_TOKEN vs token kosong." },
+        { "file": "ms_wa_net/test/helpers.test.js", "scope": "Format nomor 08->62@c.us, validasi Bearer token constant-time, dan perhitungan exponential backoff." }
+      ]
+    },
+    "manual_and_qa_test_cases": [
+      {
+        "id": "TC-AUTH-01",
+        "module": "Autentikasi & Registrasi",
+        "role": "Guest",
+        "type": "security",
+        "priority": "High",
+        "title": "Registrasi mandiri dinonaktifkan",
+        "steps": ["Buka GET /register", "Kirim POST /register"],
+        "expected_result": "Redirect ke /login; akun baru tidak dapat dibuat tanpa melalui Marketing/Super Admin.",
+        "live_e2e_status": "VERIFIED_IN_CODE"
+      },
+      {
+        "id": "TC-AUTH-02",
+        "module": "Autentikasi",
+        "role": "Semua Role",
+        "type": "functional",
+        "priority": "Critical",
+        "title": "Login & redirect otomatis sesuai role + rate limit",
+        "steps": ["Buka /login", "Login dengan email & password valid masing-masing role", "Coba salah password >5x dalam 1 menit"],
+        "expected_result": "Redirect ke dashboard role masing-masing; percobaan ke-6 dalam 1 menit ditolak HTTP 429.",
+        "live_e2e_status": "PASSED_LIVE (2026-12-04)"
+      },
+      {
+        "id": "TC-NET-01",
+        "module": "Aset Jaringan (ODP)",
+        "role": "Admin",
+        "type": "functional",
+        "priority": "Critical",
+        "title": "Tambah ODP baru mengisi kuota port tersedia otomatis",
+        "steps": ["Login Admin", "Buka /admin/routers/create", "Pilih Type=ODP, Port Capacity=8, simpan"],
+        "expected_result": "ODP tersimpan dengan port_capacity=8 dan odp_available_ports=8.",
+        "live_e2e_status": "PASSED_LIVE (2026-12-04)"
+      },
+      {
+        "id": "TC-NET-02",
+        "module": "Aset Jaringan (Router)",
+        "role": "Admin",
+        "type": "integration",
+        "priority": "Critical",
+        "title": "Uji koneksi API MikroTik CHR",
+        "steps": ["Buka /admin/routers", "Klik Test Connection pada Router Utama (100.69.126.108:8728)"],
+        "expected_result": "RouterOS 7.22 merespons sukses, identitas & resource router terbaca.",
+        "live_e2e_status": "PASSED_LIVE (2026-12-01)"
+      },
+      {
+        "id": "TC-MKT-01",
+        "module": "Marketing Lead",
+        "role": "Marketing",
+        "type": "functional",
+        "priority": "Critical",
+        "title": "Input prospek baru + upload KTP privat",
+        "steps": ["Login Marketing", "Buka /marketing/leads/create", "Isi data prospek, pilih paket, upload foto KTP, simpan"],
+        "expected_result": "Lead tersimpan dengan status 'prospek'; file KTP disimpan di storage privat (disk local); biaya instalasi mengikuti tarif paket.",
+        "live_e2e_status": "PASSED_LIVE (2026-12-04)"
+      },
+      {
+        "id": "TC-MKT-02",
+        "module": "Marketing Survey",
+        "role": "Marketing",
+        "type": "functional",
+        "priority": "High",
+        "title": "Ajukan permintaan survey lapangan",
+        "steps": ["Di daftar leads, klik Ajukan Survey pada lead berstatus 'prospek'"],
+        "expected_result": "Status lead berubah menjadi 'survey' dan 1 tiket type='survey' status='open' muncul di Bursa Pekerjaan Teknisi.",
+        "live_e2e_status": "PASSED_LIVE (2026-12-04)"
+      },
+      {
+        "id": "TC-TECH-01",
+        "module": "Teknisi Survey",
+        "role": "Technician",
+        "type": "functional",
+        "priority": "Critical",
+        "title": "Klaim & selesaikan tiket survey dengan rekomendasi ODP",
+        "steps": ["Login Teknisi", "Buka /technician/open-tickets, klik Ambil Tugas", "Buka /technician/my-tasks/{id}, pilih layak, pilih ODP & Port, simpan"],
+        "expected_result": "Form terbuka HTTP 200, tiket menjadi 'resolved', odp_id & odp_port tersinkron ke Lead.",
+        "live_e2e_status": "PASSED_LIVE (2026-12-04)"
+      },
+      {
+        "id": "TC-MKT-03",
+        "module": "Konversi Prospek",
+        "role": "Marketing",
+        "type": "functional",
+        "priority": "Critical",
+        "title": "Konversi prospek ke pelanggan dengan pengurangan port ODP",
+        "steps": ["Marketing klik Konversi pada Lead dengan ODP tersedia (8/8)", "Pilih Port 1 dan submit"],
+        "expected_result": "User pelanggan dibuat (password acak 12 karakter), Customer is_isolated=true, ODP berkurang jadi 7/8, tiket instalasi open terbuat, Invoice perdana unpaid terbuat.",
+        "live_e2e_status": "PASSED_LIVE (2026-12-04)"
+      },
+      {
+        "id": "TC-MKT-04",
+        "module": "Konversi Prospek",
+        "role": "Marketing",
+        "type": "negative",
+        "priority": "High",
+        "title": "Konversi ditolak jika kapasitas ODP penuh (0 port)",
+        "steps": ["Pilih ODP dengan odp_available_ports=0", "Coba konversi lead"],
+        "expected_result": "Konversi dibatalkan dengan pesan error kapasitas ODP penuh; tidak ada customer/invoice yang terbuat.",
+        "live_e2e_status": "COVERED_BY_PHPUNIT"
+      },
+      {
+        "id": "TC-TECH-02",
+        "module": "Teknisi Instalasi & MikroTik",
+        "role": "Technician",
+        "type": "integration",
+        "priority": "Critical",
+        "title": "Penyelesaian instalasi otomatis mendaftarkan PPPoE secret (disabled=yes)",
+        "steps": ["Teknisi klaim tiket instalasi", "Isi panjang kabel, merk, MAC, dBm, status=completed, simpan"],
+        "expected_result": "Tiket resolved; di MikroTik CHR terbentuk /ppp/secret dengan profile paket dan disabled=true (terisolir sebelum bayar).",
+        "live_e2e_status": "PASSED_LIVE (2026-12-04)"
+      },
+      {
+        "id": "TC-TECH-03",
+        "module": "Teknisi Instalasi",
+        "role": "Technician",
+        "type": "negative",
+        "priority": "High",
+        "title": "Instalasi gagal mengembalikan kuota port ODP & tiket resolved terkunci",
+        "steps": ["Laporkan instalasi status='gagal'", "Coba submit ulang PUT /technician/my-tasks/{id} pada tiket yang sudah resolved"],
+        "expected_result": "Kuota ODP bertambah +1 (maksimal port_capacity), odp_released=true; submit ulang ditolak.",
+        "live_e2e_status": "COVERED_BY_PHPUNIT"
+      },
+      {
+        "id": "TC-PAY-01",
+        "module": "Portal Pelanggan & DOKU",
+        "role": "Customer",
+        "type": "integration",
+        "priority": "Critical",
+        "title": "Pelanggan generate link pembayaran DOKU Checkout",
+        "steps": ["Login sebagai pelanggan", "Buka /client/billing/{invoice}", "Klik Bayar Tagihan Sekarang"],
+        "expected_result": "Sistem menerima payment_url dari DOKU API (staging.doku.com/checkout-link-v2/...) dan menyimpannya bersama payment_expired_at.",
+        "live_e2e_status": "PASSED_LIVE (2026-12-04)"
+      },
+      {
+        "id": "TC-PAY-02",
+        "module": "Webhook DOKU & Queue",
+        "role": "DOKU Server",
+        "type": "integration",
+        "priority": "Critical",
+        "title": "Webhook DOKU valid melunasi invoice & mengaktifkan PPPoE MikroTik asinkron",
+        "steps": ["Kirim POST /doku/notification dengan HMAC-SHA256 valid, timestamp fresh, nominal cocok, transaction.status=SUCCESS"],
+        "expected_result": "HTTP 200; invoice status='paid'; SyncPaidInvoiceHardwareJob dijalankan queue worker -> DB active/is_isolated=false & MikroTik /ppp/secret berubah disabled=false; failed_jobs=0.",
+        "live_e2e_status": "PASSED_LIVE (2026-12-04)"
+      },
+      {
+        "id": "TC-PAY-03",
+        "module": "Webhook DOKU",
+        "role": "Attacker / Negative",
+        "type": "security",
+        "priority": "Critical",
+        "title": "Tolak webhook signature salah, timestamp kadaluarsa (>5 menit), dan nominal tidak cocok",
+        "steps": ["Kirim webhook dengan signature salah", "Kirim webhook dengan Request-Timestamp 10 menit lalu", "Kirim webhook valid tapi order.amount != invoice.amount"],
+        "expected_result": "Signature salah -> HTTP 403; Timestamp >5 menit -> HTTP 403; Amount mismatch -> HTTP 400; invoice tetap 'unpaid'.",
+        "live_e2e_status": "COVERED_BY_PHPUNIT"
+      },
+      {
+        "id": "TC-ADM-01",
+        "module": "Isolir & Aktivasi Manual",
+        "role": "Admin",
+        "type": "integration",
+        "priority": "Critical",
+        "title": "Admin mengisolir lalu membuka kembali akses pelanggan",
+        "steps": ["POST /admin/customers/{id}/isolate dengan alasan", "Cek status DB & MikroTik", "POST /admin/customers/{id}/activate", "Cek status DB & MikroTik"],
+        "expected_result": "Saat isolir: DB isolated + MikroTik disabled=true + AuditLog tercatat. Saat aktivasi: DB active + MikroTik disabled=false + AuditLog tercatat.",
+        "live_e2e_status": "PASSED_LIVE (2026-12-04)"
+      },
+      {
+        "id": "TC-BIL-01",
+        "module": "Recurring Billing Bulanan",
+        "role": "Scheduler / Admin",
+        "type": "functional",
+        "priority": "Critical",
+        "title": "Generate tagihan bulanan idempoten & clamping tanggal akhir bulan",
+        "steps": ["Jalankan php artisan billing:generate-monthly --month=2027-01 dua kali berturut-turut"],
+        "expected_result": "Run 1 membuat 1 invoice baru (INV-202701-SUB{id}); Run 2 membuat 0 dan melewati 1 (tidak duplikat).",
+        "live_e2e_status": "PASSED_LIVE (2026-12-04)"
+      },
+      {
+        "id": "TC-BIL-02",
+        "module": "Billing Admin",
+        "role": "Admin",
+        "type": "functional",
+        "priority": "High",
+        "title": "Edit nominal tagihan mereset payment_url lama & mencatat AuditLog",
+        "steps": ["Edit nominal invoice yang sudah punya payment_url via PUT /admin/billing/{id}"],
+        "expected_result": "Nominal terupdate, payment_url & payment_expired_at menjadi null, AuditLog invoice_updated_manual tercatat.",
+        "live_e2e_status": "COVERED_BY_PHPUNIT"
+      },
+      {
+        "id": "TC-BIL-03",
+        "module": "Billing Admin",
+        "role": "Admin",
+        "type": "functional",
+        "priority": "High",
+        "title": "Pelunasan tunai manual mencatat AuditLog & mengaktifkan layanan",
+        "steps": ["Klik Tandai Lunas pada invoice unpaid di /admin/billing/{id}"],
+        "expected_result": "Invoice paid (manual_admin), AuditLog invoice_marked_paid_manual tercatat, MikroTik diaktifkan.",
+        "live_e2e_status": "COVERED_BY_PHPUNIT"
+      },
+      {
+        "id": "TC-CMP-01",
+        "module": "Pengaduan Pelanggan",
+        "role": "Customer",
+        "type": "functional",
+        "priority": "Medium",
+        "title": "Pelanggan mengirim tiket laporan gangguan",
+        "steps": ["Login pelanggan", "Buka /client/complaints/create", "Isi kategori, judul, prioritas, deskripsi, kirim"],
+        "expected_result": "Tiket type='repair' status='open' tersimpan dan muncul di Bursa Pekerjaan Teknisi.",
+        "live_e2e_status": "PASSED_LIVE (2026-12-04)"
+      },
+      {
+        "id": "TC-SEC-01",
+        "module": "Keamanan IDOR & PII",
+        "role": "Marketing / Technician",
+        "type": "security",
+        "priority": "Critical",
+        "title": "Marketing B tidak bisa akses/ubah lead & KTP milik Marketing A; Teknisi tidak ditugaskan tidak bisa buka KTP",
+        "steps": ["Login Marketing B, coba PUT/survey/convert lead Marketing A dan GET /documents/ktp/{lead}", "Login Teknisi tanpa tiket terkait, coba GET /documents/ktp/{lead}"],
+        "expected_result": "Semua percobaan ditolak HTTP 403.",
+        "live_e2e_status": "COVERED_BY_PHPUNIT"
+      },
+      {
+        "id": "TC-SEC-02",
+        "module": "Portal Pelanggan",
+        "role": "Customer",
+        "type": "security",
+        "priority": "High",
+        "title": "Pelanggan bisa ganti password di /user/profile tetapi diblokir dari /admin dan /superadmin",
+        "steps": ["Login pelanggan", "Buka GET /user/profile", "Coba buka GET /admin/dashboard"],
+        "expected_result": "/user/profile -> HTTP 200; /admin/dashboard -> HTTP 403.",
+        "live_e2e_status": "COVERED_BY_PHPUNIT"
+      },
+      {
+        "id": "TC-WA-01",
+        "module": "WhatsApp Gateway",
+        "role": "Internal Service",
+        "type": "security",
+        "priority": "High",
+        "title": "Endpoint POST /send-message wajib Bearer WA_TOKEN via Tailscale terenkripsi",
+        "steps": ["Kirim POST http://100.68.249.96:3000/send-message tanpa token", "Kirim ulang dengan Authorization: Bearer <WA_TOKEN>"],
+        "expected_result": "Tanpa token -> HTTP 401; dengan token valid -> HTTP 200 (jika QR sudah di-scan) atau HTTP 503 not_ready (sebelum scan QR).",
+        "live_e2e_status": "PASSED_LIVE (2026-12-01 & 2026-12-04)"
+      }
+    ]
+  },
+  "environment_variables": {
+    "netmanager": [
+      { "key": "APP_ENV", "example": "production", "description": "Mode aplikasi (production menonaktifkan demo data seeder)" },
+      { "key": "APP_DEBUG", "example": "false", "description": "Wajib false di produksi agar stack trace tidak bocor" },
+      { "key": "APP_TIMEZONE", "example": "Asia/Makassar", "description": "Zona waktu penjadwalan billing 00:00 & 00:01 WITA" },
+      { "key": "APP_URL", "example": "https://perisaiumi.web.id", "description": "URL publik HTTPS utama" },
+      { "key": "LOG_STACK", "example": "daily", "description": "Rotasi log harian 14 hari (mencegah disk penuh & OOM)" },
+      { "key": "DB_DATABASE / DB_USERNAME / DB_PASSWORD / DB_ROOT_PASSWORD", "example": "db_netmanager / netmanager / <secret>", "description": "Kredensial MariaDB 10.11 di Docker Compose" },
+      { "key": "QUEUE_CONNECTION", "example": "database", "description": "Driver queue asinkron untuk SyncPaidInvoiceHardwareJob & Email" },
+      { "key": "DOKU_CLIENT_ID / DOKU_SECRET_KEY / DOKU_IS_PRODUCTION", "example": "<client_id> / <secret_key> / false", "description": "Kredensial & mode DOKU (false=Sandbox, true=Production)" },
+      { "key": "MIKROTIK_HOST / MIKROTIK_USER / MIKROTIK_PASS / MIKROTIK_PORT", "example": "100.69.126.108 / netmanager_api / <pass> / 8728", "description": "Koneksi RouterOS API" },
+      { "key": "WA_API_URL / WA_TOKEN", "example": "http://100.68.249.96:3000 / <64-char-hex>", "description": "Alamat Tailscale & shared Bearer token ke ws-wa-net di stb" },
+      { "key": "CLOUDFLARE_TUNNEL_TOKEN", "example": "<tunnel-token-eyJ...>", "description": "Token untuk profile tunnel container cloudflared" }
+    ],
+    "ws_wa_net": [
+      { "key": "NODE_ENV", "example": "production", "description": "Mewajibkan WA_TOKEN terisi saat startup" },
+      { "key": "HOST / PORT", "example": "0.0.0.0 / 3000", "description": "Interface & port HTTP gateway" },
+      { "key": "WA_TOKEN", "example": "<sama-dengan-NetManager>", "description": "Bearer token proteksi POST /send-message" },
+      { "key": "PUPPETEER_EXECUTABLE_PATH", "example": "/usr/bin/chromium", "description": "Binary Chromium sistem ARM64 di stb" }
+    ]
+  },
+  "operations_and_troubleshooting": {
+    "daily_backup": "Cron di appyx setiap jam 02:00 WITA: mysqldump -> /opt/backups/netmanager-YYYY-MM-DD.sql.gz (retensi otomatis 14 hari).",
+    "update_procedure_appyx": "cd /opt/netmanager && git pull origin main && docker compose --profile tunnel up -d --build && docker compose --profile tunnel restart nginx && docker compose exec -T app php artisan migrate --force && docker compose exec -T app php artisan optimize",
+    "scan_whatsapp_qr_stb": "ssh stb \"sudo systemctl restart ws-wa-net && sudo journalctl -u ws-wa-net -f -n 50\"",
+    "common_issues": [
+      { "symptom": "POST /login mengembalikan HTTP 419 (Page Expired)", "cause": "Tab /login terbuka lebih dari 120 menit (SESSION_LIFETIME) atau sesi lama sebelum server reconnect.", "fix": "Hard-refresh (Ctrl+Shift+R) halaman /login lalu login ulang." },
+      { "symptom": "GET /doku/notification mengembalikan HTTP 405", "cause": "Endpoint webhook hanya menerima HTTP POST dari server DOKU, bukan GET browser.", "fix": "Normal bila dibuka di browser. Pastikan URL ini hanya dipasang di kolom Notification URL DOKU, bukan Callback/Redirect URL." },
+      { "symptom": "WhatsApp Gateway status SCAN QR / not_ready (HTTP 503)", "cause": "Belum scan QR atau sesi WhatsApp Web terputus.", "fix": "Jalankan perintah scan_whatsapp_qr_stb lalu tautkan lewat WhatsApp HP -> Perangkat Tertaut." },
+      { "symptom": "Konversi Lead gagal: Kapasitas ODP target sudah penuh", "cause": "Sisa port odp_available_ports bernilai 0.", "fix": "Pilih ODP lain atau tambah kapasitas port di /admin/routers." },
+      { "symptom": "Nginx 502 Bad Gateway setelah recreate container app", "cause": "Nginx menyimpan cache IP internal container app lama.", "fix": "Jalankan docker compose --profile tunnel restart nginx di /opt/netmanager." }
+    ]
+  }
+}

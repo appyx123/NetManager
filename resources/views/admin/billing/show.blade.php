@@ -2,10 +2,13 @@
     <div class="py-10 bg-slate-950 min-h-screen">
         <div class="max-w-4xl mx-auto px-4 sm:px-6 lg:px-8">
             
-            <div class="mb-6 flex justify-between items-center">
+            <div class="mb-6 flex justify-between items-center gap-3">
                 <a href="{{ route('admin.billing.index') }}" class="text-amber-400 hover:text-amber-300 font-bold flex items-center transition text-sm">
                     <svg class="w-4 h-4 mr-2" fill="none" stroke="currentColor" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M10 19l-7-7m0 0l7-7m-7 7h18"></path></svg>
                     Kembali ke Daftar Tagihan
+                </a>
+                <a href="{{ route('admin.billing.print', $invoice) }}" target="_blank" class="inline-flex items-center gap-1.5 px-4 py-2 rounded-xl text-xs font-bold bg-slate-800 hover:bg-slate-700 text-slate-100 border border-slate-700 transition">
+                    Cetak / PDF {{ $invoice->status === 'paid' ? 'Kwitansi' : 'Invoice' }}
                 </a>
             </div>
 

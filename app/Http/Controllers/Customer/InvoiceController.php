@@ -46,6 +46,18 @@ class InvoiceController extends Controller
         return view('user.billing.show', compact('invoice', 'dokuCheckoutJsUrl'));
     }
 
+    public function print(Invoice $invoice)
+    {
+        $invoice->load('subscription.customer.user', 'subscription.customer.lead', 'subscription.package');
+
+        if ($invoice->subscription->customer->user_id !== Auth::id()) {
+            abort(403, 'Akses Ditolak.');
+        }
+
+        $backUrl = route('client.billing.show', $invoice);
+        return view('billing.print', compact('invoice', 'backUrl'));
+    }
+
     /**
      * Handle customer self-service payment via DOKU Checkout.
      */

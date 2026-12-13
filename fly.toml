@@ -1,0 +1,54 @@
+# Konfigurasi Fly.io untuk NetManager (Single-Container 512MB + TiDB Cloud + Backblaze B2 + Tailscale ke STB)
+app = 'netmanager-mgd'
+primary_region = 'sin'
+
+[build]
+  dockerfile = 'Dockerfile.fly'
+
+[deploy]
+  release_command = 'php artisan migrate --force'
+
+[env]
+  APP_NAME = 'NetManager'
+  APP_ENV = 'production'
+  APP_DEBUG = 'false'
+  APP_TIMEZONE = 'Asia/Makassar'
+  APP_URL = 'https://perisaiumi.web.id'
+  LOG_CHANNEL = 'stderr'
+  LOG_LEVEL = 'warning'
+  DB_CONNECTION = 'mysql'
+  DB_PORT = '4000'
+  MYSQL_ATTR_SSL_CA = '/etc/ssl/certs/ca-certificates.crt'
+  SESSION_DRIVER = 'database'
+  CACHE_STORE = 'database'
+  QUEUE_CONNECTION = 'database'
+  FILESYSTEM_DISK = 's3'
+  FILESYSTEM_PRIVATE_DISK = 's3'
+  FILESYSTEM_PUBLIC_DISK = 's3'
+  AWS_USE_PATH_STYLE_ENDPOINT = 'true'
+  WA_DRIVER = 'gateway'
+  WA_API_URL = 'http://100.68.249.96:3000'
+  MIKROTIK_PORT = '8728'
+  MIKROTIK_ISOLATION_MODE = 'disable'
+  MIKROTIK_ISOLATION_PROFILE = 'ISOLIR'
+  DOKU_IS_PRODUCTION = 'false'
+
+[http_service]
+  internal_port = 8080
+  force_https = true
+  auto_stop_machines = 'off'
+  auto_start_machines = true
+  min_machines_running = 1
+  processes = ['app']
+
+  [[http_service.checks]]
+    interval = '30s'
+    timeout = '5s'
+    grace_period = '20s'
+    method = 'GET'
+    path = '/up'
+
+[[vm]]
+  memory = '512mb'
+  cpu_kind = 'shared'
+  cpus = 1

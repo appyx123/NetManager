@@ -1,0 +1,82 @@
+# syntax=docker/dockerfile:1
+
+FROM tailscale/tailscale:stable AS tailscale_bin
+
+FROM php:8.2-fpm-bookworm AS php_base
+
+RUN apt-get update && apt-get install -y --no-install-recommends \
+        ca-certificates \
+        git \
+        unzip \
+        curl \
+        nginx \
+        supervisor \
+        iptables \
+        libicu-dev \
+        libzip-dev \
+        libpng-dev \
+        libjpeg62-turbo-dev \
+        libfreetype6-dev \
+        libonig-dev \
+        libxml2-dev \
+    && docker-php-ext-configure gd --with-freetype --with-jpeg \
+    && docker-php-ext-install -j"$(nproc)" \
+        pdo_mysql \
+        mbstring \
+        bcmath \
+        intl \
+        sockets \
+        zip \
+        gd \
+        opcache \
+    && rm -rf /var/lib/apt/lists/* \
+    && rm -f /etc/nginx/sites-enabled/default
+
+COPY --from=composer:2 /usr/bin/composer /usr/bin/composer
+COPY --from=tailscale_bin /usr/local/bin/tailscale /usr/local/bin/tailscale
+COPY --from=tailscale_bin /usr/local/bin/tailscaled /usr/local/bin/tailscaled
+
+COPY deploy/php-prod.ini /usr/local/etc/php/conf.d/99-netmanager.ini
+COPY deploy/php-fpm-fly.conf /usr/local/etc/php-fpm.d/zz-fly.conf
+COPY deploy/nginx-fly.conf /etc/nginx/conf.d/default.conf
+COPY deploy/supervisord-fly.conf /etc/supervisor/conf.d/supervisord.conf
+
+WORKDIR /var/www/html
+
+FROM php_base AS vendor
+
+COPY composer.json composer.lock ./
+RUN composer install \
+    --no-dev \
+    --no-interaction \
+    --prefer-dist \
+    --no-scripts \
+    --no-autoloader
+
+FROM node:20-alpine AS assets
+
+WORKDIR /app
+COPY package.json package-lock.json ./
+RUN npm ci
+
+COPY vite.config.js postcss.config.js tailwind.config.js ./
+COPY resources ./resources
+COPY --from=vendor /var/www/html/vendor/laravel ./vendor/laravel
+RUN npm run build
+
+FROM php_base AS fly
+
+COPY --from=vendor /var/www/html/vendor ./vendor
+COPY . .
+COPY --from=assets /app/public/build ./public/build
+
+RUN mkdir -p storage/framework/cache/data storage/framework/sessions storage/framework/views storage/logs bootstrap/cache \
+    && composer dump-autoload --optimize --no-dev \
+    && ln -sfn /var/www/html/storage/app/public /var/www/html/public/storage \
+    && chown -R www-data:www-data storage bootstrap/cache
+
+COPY deploy/fly-entrypoint.sh /usr/local/bin/fly-entrypoint.sh
+RUN chmod +x /usr/local/bin/fly-entrypoint.sh
+
+EXPOSE 8080
+ENTRYPOINT ["/usr/local/bin/fly-entrypoint.sh"]

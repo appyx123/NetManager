@@ -151,15 +151,20 @@ class TicketController extends Controller
             'evidence_photo_path' => 'nullable|image|max:5120',
         ]);
 
+        $uploadDisk = config('filesystems.public_disk', 'public');
         foreach (['location_photo_path' => 'uploads/teknisi/lokasi', 'evidence_photo_path' => 'uploads/teknisi/bukti'] as $field => $directory) {
             if ($request->hasFile($field)) {
-                // Bersihkan berkas foto lama dari storage disk public jika ada
-                if ($ticket->$field && Storage::disk('public')->exists($ticket->$field)) {
-                    Storage::disk('public')->delete($ticket->$field);
+                // Bersihkan berkas foto lama jika ada
+                if ($ticket->$field) {
+                    foreach (array_unique([$uploadDisk, 'public']) as $d) {
+                        if (Storage::disk($d)->exists($ticket->$field)) {
+                            Storage::disk($d)->delete($ticket->$field);
+                        }
+                    }
                 }
 
                 /** @var UploadedFile $file */
-                $validated[$field] = $request->file($field)->store($directory, 'public');
+                $validated[$field] = $request->file($field)->store($directory, $uploadDisk);
             }
         }
 

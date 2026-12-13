@@ -71,6 +71,10 @@ jobs:
       - name: Build Assets
         run: npm run build
 
+      - name: Security Dependency Audit
+        continue-on-error: true
+        run: composer audit --locked --no-interaction
+
       - name: Run Test Suite
         run: php artisan test
 

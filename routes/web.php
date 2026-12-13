@@ -94,9 +94,10 @@ Route::middleware(['auth:sanctum', config('jetstream.auth_session'), 'verified']
         };
     })->name('dashboard');
 
-    // Dokumen Pelanggan Terlindungi (KTP, Dokumen Identitas & Foto Wajah)
+    // Dokumen Pelanggan Terlindungi (KTP, Foto Wajah, & Foto Rumah)
     Route::get('/documents/ktp/{lead}', [\App\Http\Controllers\CustomerDocumentController::class, 'showKtp'])->name('documents.ktp');
     Route::get('/documents/customer-photo/{lead}', [\App\Http\Controllers\CustomerDocumentController::class, 'showCustomerPhoto'])->name('documents.customer_photo');
+    Route::get('/documents/house-photo/{lead}', [\App\Http\Controllers\CustomerDocumentController::class, 'showHousePhoto'])->name('documents.house_photo');
     // ====================================================================
     // ZONE 0: SUPER ADMIN AREA (HANYA Super Admin)
     // ====================================================================
@@ -130,6 +131,9 @@ Route::middleware(['auth:sanctum', config('jetstream.auth_session'), 'verified']
         Route::post('/maintenance/backup', [MaintenanceController::class, 'backupDatabase'])->name('maintenance.backupDatabase');
         Route::get('/maintenance/logs', [MaintenanceController::class, 'viewLogs'])->name('maintenance.viewLogs');
         Route::post('/maintenance/clear-logs', [MaintenanceController::class, 'clearLogs'])->name('maintenance.clearLogs');
+        Route::post('/maintenance/failed-jobs/retry-all', [MaintenanceController::class, 'retryAllFailedJobs'])->name('maintenance.failedJobs.retryAll');
+        Route::post('/maintenance/failed-jobs/flush', [MaintenanceController::class, 'flushFailedJobs'])->name('maintenance.failedJobs.flush');
+        Route::post('/maintenance/failed-jobs/{uuid}/retry', [MaintenanceController::class, 'retryFailedJob'])->name('maintenance.failedJobs.retry');
     });
 
 
@@ -156,6 +160,7 @@ Route::middleware(['auth:sanctum', config('jetstream.auth_session'), 'verified']
         Route::post('/billing', [BillingController::class, 'store'])->name('billing.store');
         Route::post('/billing/generate-monthly', [BillingController::class, 'generateMonthly'])->name('billing.generateMonthly');
         Route::get('/billing/{invoice}', [BillingController::class, 'show'])->name('billing.show');
+        Route::get('/billing/{invoice}/print', [BillingController::class, 'print'])->name('billing.print');
         Route::get('/billing/{invoice}/edit', [BillingController::class, 'edit'])->name('billing.edit');
         Route::put('/billing/{invoice}', [BillingController::class, 'update'])->name('billing.update');
         Route::post('/billing/{invoice}/mark-as-paid', [BillingController::class, 'markAsPaid'])->name('billing.markAsPaid');
@@ -242,6 +247,7 @@ Route::middleware(['auth:sanctum', config('jetstream.auth_session'), 'verified']
         // Pembayaran & Tagihan
         Route::get('/billing', [InvoiceController::class, 'index'])->name('billing.index');
         Route::get('/billing/{invoice}', [InvoiceController::class, 'show'])->name('billing.show');
+        Route::get('/billing/{invoice}/print', [InvoiceController::class, 'print'])->name('billing.print');
         Route::post('/billing/{invoice}/pay', [InvoiceController::class, 'pay'])
             ->middleware('throttle:10,1')
             ->name('billing.pay');

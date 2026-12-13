@@ -38,7 +38,7 @@ class ComplaintController extends Controller
             'photo' => ['nullable', 'image', 'max:5120'],
         ]);
 
-        $photoPath = $request->file('photo')?->store('uploads/customer-complaints', 'public');
+        $photoPath = $request->file('photo')?->store('uploads/customer-complaints', config('filesystems.public_disk', 'public'));
 
         $this->customer()->tickets()->create([
             'type' => 'repair',

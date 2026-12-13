@@ -159,6 +159,14 @@ class BillingController extends Controller
         return view('admin.billing.show', compact('invoice'));
     }
 
+    // 2b. Tampilan Cetak / Simpan PDF Invoice & Kwitansi
+    public function print(Invoice $invoice)
+    {
+        $invoice->load(['subscription.customer.user', 'subscription.customer.lead', 'subscription.package']);
+        $backUrl = route('admin.billing.show', $invoice);
+        return view('billing.print', compact('invoice', 'backUrl'));
+    }
+
     // 3. Konfirmasi Pembayaran Manual (Oleh Admin)
     public function markAsPaid(Request $request, Invoice $invoice)
     {

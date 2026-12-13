@@ -50,6 +50,12 @@ class WhatsappService
                 return false;
             }
 
+            $driver = (string) config('services.whatsapp.driver', 'gateway');
+
+            if ($driver === 'cloud_api') {
+                return self::sendViaCloudApi($formattedPhone, $message);
+            }
+
             $endpoint = self::getEndpoint();
 
             // Panggilan HTTP POST dengan timeout 5 detik agar fault-tolerant & non-blocking
@@ -77,6 +83,42 @@ class WhatsappService
             Log::error('WhatsApp Error: ' . $e->getMessage());
             return false;
         }
+    }
+
+    /**
+     * Kirim pesan teks via Meta WhatsApp Business Cloud API resmi.
+     */
+    private static function sendViaCloudApi(string $formattedPhone, string $message): bool
+    {
+        $baseUrl = rtrim((string) config('services.whatsapp.cloud_api_url', 'https://graph.facebook.com/v21.0'), '/');
+        $phoneNumberId = (string) config('services.whatsapp.cloud_phone_number_id', '');
+        $accessToken = (string) config('services.whatsapp.cloud_access_token', '');
+
+        if ($phoneNumberId === '' || $accessToken === '') {
+            Log::error('WhatsApp Cloud API: WA_CLOUD_PHONE_NUMBER_ID atau WA_CLOUD_ACCESS_TOKEN belum dikonfigurasi.');
+            return false;
+        }
+
+        $response = Http::timeout(10)
+            ->withToken($accessToken)
+            ->post("{$baseUrl}/{$phoneNumberId}/messages", [
+                'messaging_product' => 'whatsapp',
+                'recipient_type' => 'individual',
+                'to' => $formattedPhone,
+                'type' => 'text',
+                'text' => [
+                    'preview_url' => false,
+                    'body' => $message,
+                ],
+            ]);
+
+        if ($response->successful()) {
+            Log::info("WhatsApp Cloud API: Pesan berhasil dikirim ke {$formattedPhone}");
+            return true;
+        }
+
+        Log::error("WhatsApp Cloud API: Gagal kirim ke {$formattedPhone}. Status: {$response->status()}, Response: " . $response->body());
+        return false;
     }
 
     /**

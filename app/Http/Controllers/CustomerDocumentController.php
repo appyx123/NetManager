@@ -44,6 +44,21 @@ class CustomerDocumentController extends Controller
         abort(403, 'Akses Ditolak. Anda tidak memiliki izin untuk melihat dokumen ini.');
     }
 
+    private function streamDocument(?string $path, array $disks, string $missingMessage)
+    {
+        if (empty($path)) {
+            abort(404, $missingMessage);
+        }
+
+        foreach (array_unique($disks) as $disk) {
+            if (Storage::disk($disk)->exists($path)) {
+                return Storage::disk($disk)->response($path);
+            }
+        }
+
+        abort(404, $missingMessage);
+    }
+
     /**
      * Tampilkan berkas KTP secara aman bagi user yang terotentikasi dan memiliki izin.
      */
@@ -51,21 +66,11 @@ class CustomerDocumentController extends Controller
     {
         $this->authorizeDocumentAccess($lead);
 
-        if (empty($lead->ktp_image_path)) {
-            abort(404, 'Dokumen KTP tidak ditemukan pada lead ini.');
-        }
-
-        // Cek disk local (penyimpanan privat baru)
-        if (Storage::disk('local')->exists($lead->ktp_image_path)) {
-            return response()->file(Storage::disk('local')->path($lead->ktp_image_path));
-        }
-
-        // Fallback backward-compatibility untuk file lama di disk public
-        if (Storage::disk('public')->exists($lead->ktp_image_path)) {
-            return response()->file(Storage::disk('public')->path($lead->ktp_image_path));
-        }
-
-        abort(404, 'File fisik KTP tidak ditemukan pada server.');
+        return $this->streamDocument(
+            $lead->ktp_image_path,
+            [config('filesystems.private_disk', 'local'), 'local', 'public'],
+            'Dokumen KTP tidak ditemukan pada lead ini.'
+        );
     }
 
     /**
@@ -75,20 +80,24 @@ class CustomerDocumentController extends Controller
     {
         $this->authorizeDocumentAccess($lead);
 
-        if (empty($lead->customer_image_path)) {
-            abort(404, 'Foto calon pelanggan tidak ditemukan pada lead ini.');
-        }
+        return $this->streamDocument(
+            $lead->customer_image_path,
+            [config('filesystems.private_disk', 'local'), 'local', 'public'],
+            'Foto calon pelanggan tidak ditemukan pada lead ini.'
+        );
+    }
 
-        // Cek disk local (penyimpanan privat)
-        if (Storage::disk('local')->exists($lead->customer_image_path)) {
-            return response()->file(Storage::disk('local')->path($lead->customer_image_path));
-        }
+    /**
+     * Tampilkan foto rumah pelanggan secara aman (kompatibel dengan private bucket Backblaze B2 / S3).
+     */
+    public function showHousePhoto(Lead $lead)
+    {
+        $this->authorizeDocumentAccess($lead);
 
-        // Fallback backward-compatibility jika file lama berada di disk public
-        if (Storage::disk('public')->exists($lead->customer_image_path)) {
-            return response()->file(Storage::disk('public')->path($lead->customer_image_path));
-        }
-
-        abort(404, 'File fisik foto calon pelanggan tidak ditemukan pada server.');
+        return $this->streamDocument(
+            $lead->house_image_path,
+            [config('filesystems.public_disk', 'public'), 'public', 'local'],
+            'Foto rumah tidak ditemukan pada lead ini.'
+        );
     }
 }

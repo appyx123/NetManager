@@ -72,14 +72,16 @@ class LeadController extends Controller
             ? (float) preg_replace('/[^0-9]/', '', (string) $request->installation_fee)
             : (float) ($package?->installation_fee ?? 0);
 
+        $privateDisk = config('filesystems.private_disk', 'local');
+        $publicDisk = config('filesystems.public_disk', 'public');
         $ktpPath = null;
         $housePath = null;
         $custPath = null;
 
         try {
-            $ktpPath = $request->file('ktp_image') ? $request->file('ktp_image')->store('uploads/ktp', 'local') : null;
-            $housePath = $request->file('house_image') ? $request->file('house_image')->store('uploads/house', 'public') : null;
-            $custPath = $request->file('customer_image') ? $request->file('customer_image')->store('uploads/customer', 'local') : null;
+            $ktpPath = $request->file('ktp_image') ? $request->file('ktp_image')->store('uploads/ktp', $privateDisk) : null;
+            $housePath = $request->file('house_image') ? $request->file('house_image')->store('uploads/house', $publicDisk) : null;
+            $custPath = $request->file('customer_image') ? $request->file('customer_image')->store('uploads/customer', $privateDisk) : null;
 
             $lead = DB::transaction(function () use ($request, $ktpPath, $housePath, $custPath, $installationFee) {
                 return Lead::create([
@@ -131,9 +133,9 @@ class LeadController extends Controller
 
             return redirect()->route('marketing.leads.index')->with('success', 'Prospek berhasil disimpan!');
         } catch (\Throwable $e) {
-            if ($ktpPath && Storage::disk('local')->exists($ktpPath)) Storage::disk('local')->delete($ktpPath);
-            if ($housePath && Storage::disk('public')->exists($housePath)) Storage::disk('public')->delete($housePath);
-            if ($custPath && Storage::disk('local')->exists($custPath)) Storage::disk('local')->delete($custPath);
+            if ($ktpPath && Storage::disk($privateDisk)->exists($ktpPath)) Storage::disk($privateDisk)->delete($ktpPath);
+            if ($housePath && Storage::disk($publicDisk)->exists($housePath)) Storage::disk($publicDisk)->delete($housePath);
+            if ($custPath && Storage::disk($privateDisk)->exists($custPath)) Storage::disk($privateDisk)->delete($custPath);
 
             if ($request->ajax() || $request->wantsJson()) {
                 return response()->json([
@@ -202,6 +204,8 @@ class LeadController extends Controller
             ? (float) preg_replace('/[^0-9]/', '', (string) $request->installation_fee)
             : (float) ($package?->installation_fee ?? $lead->installation_fee ?? 0);
 
+        $privateDisk = config('filesystems.private_disk', 'local');
+        $publicDisk = config('filesystems.public_disk', 'public');
         $oldKtp = $lead->ktp_image_path;
         $oldHouse = $lead->house_image_path;
         $oldCust = $lead->customer_image_path;
@@ -212,16 +216,16 @@ class LeadController extends Controller
 
         try {
             if ($request->hasFile('ktp_image')) {
-                $newKtp = $request->file('ktp_image')->store('uploads/ktp', 'local');
+                $newKtp = $request->file('ktp_image')->store('uploads/ktp', $privateDisk);
             }
             if ($request->hasFile('house_image')) {
-                $newHouse = $request->file('house_image')->store('uploads/house', 'public');
+                $newHouse = $request->file('house_image')->store('uploads/house', $publicDisk);
             }
             if ($request->hasFile('customer_image')) {
-                $newCust = $request->file('customer_image')->store('uploads/customer', 'local');
+                $newCust = $request->file('customer_image')->store('uploads/customer', $privateDisk);
             }
 
-            DB::transaction(function () use ($request, $lead, $newKtp, $newHouse, $newCust, $oldKtp, $oldHouse, $oldCust, $installationFee) {
+            DB::transaction(function () use ($request, $lead, $newKtp, $newHouse, $newCust, $oldKtp, $oldHouse, $oldCust, $installationFee, $privateDisk, $publicDisk) {
                 $lead->update([
                     'name' => $request->name,
                     'phone' => $request->phone,
@@ -260,15 +264,19 @@ class LeadController extends Controller
 
                 // Hapus file lama jika ada upload baru
                 if ($newKtp && $oldKtp) {
-                    if (Storage::disk('local')->exists($oldKtp)) Storage::disk('local')->delete($oldKtp);
-                    elseif (Storage::disk('public')->exists($oldKtp)) Storage::disk('public')->delete($oldKtp);
+                    foreach (array_unique([$privateDisk, 'local', 'public']) as $d) {
+                        if (Storage::disk($d)->exists($oldKtp)) Storage::disk($d)->delete($oldKtp);
+                    }
                 }
-                if ($newHouse && $oldHouse && Storage::disk('public')->exists($oldHouse)) {
-                    Storage::disk('public')->delete($oldHouse);
+                if ($newHouse && $oldHouse) {
+                    foreach (array_unique([$publicDisk, 'public']) as $d) {
+                        if (Storage::disk($d)->exists($oldHouse)) Storage::disk($d)->delete($oldHouse);
+                    }
                 }
                 if ($newCust && $oldCust) {
-                    if (Storage::disk('local')->exists($oldCust)) Storage::disk('local')->delete($oldCust);
-                    elseif (Storage::disk('public')->exists($oldCust)) Storage::disk('public')->delete($oldCust);
+                    foreach (array_unique([$privateDisk, 'local', 'public']) as $d) {
+                        if (Storage::disk($d)->exists($oldCust)) Storage::disk($d)->delete($oldCust);
+                    }
                 }
             });
 
@@ -284,9 +292,9 @@ class LeadController extends Controller
             return redirect()->route('marketing.leads.index')->with('success', 'Data berhasil diperbarui.');
         } catch (\Throwable $e) {
             // Hapus file baru yang gagal disimpan
-            if ($newKtp && Storage::disk('local')->exists($newKtp)) Storage::disk('local')->delete($newKtp);
-            if ($newHouse && Storage::disk('public')->exists($newHouse)) Storage::disk('public')->delete($newHouse);
-            if ($newCust && Storage::disk('local')->exists($newCust)) Storage::disk('local')->delete($newCust);
+            if ($newKtp && Storage::disk($privateDisk)->exists($newKtp)) Storage::disk($privateDisk)->delete($newKtp);
+            if ($newHouse && Storage::disk($publicDisk)->exists($newHouse)) Storage::disk($publicDisk)->delete($newHouse);
+            if ($newCust && Storage::disk($privateDisk)->exists($newCust)) Storage::disk($privateDisk)->delete($newCust);
 
             if ($request->ajax() || $request->wantsJson()) {
                 return response()->json([
@@ -306,21 +314,22 @@ class LeadController extends Controller
             abort(403);
         }
 
+        $privateDisk = config('filesystems.private_disk', 'local');
+        $publicDisk = config('filesystems.public_disk', 'public');
+
         if ($lead->ktp_image_path) {
-            if (Storage::disk('local')->exists($lead->ktp_image_path)) {
-                Storage::disk('local')->delete($lead->ktp_image_path);
-            } elseif (Storage::disk('public')->exists($lead->ktp_image_path)) {
-                Storage::disk('public')->delete($lead->ktp_image_path);
+            foreach (array_unique([$privateDisk, 'local', 'public']) as $d) {
+                if (Storage::disk($d)->exists($lead->ktp_image_path)) Storage::disk($d)->delete($lead->ktp_image_path);
             }
         }
-        if ($lead->house_image_path && Storage::disk('public')->exists($lead->house_image_path)) {
-            Storage::disk('public')->delete($lead->house_image_path);
+        if ($lead->house_image_path) {
+            foreach (array_unique([$publicDisk, 'public']) as $d) {
+                if (Storage::disk($d)->exists($lead->house_image_path)) Storage::disk($d)->delete($lead->house_image_path);
+            }
         }
         if ($lead->customer_image_path) {
-            if (Storage::disk('local')->exists($lead->customer_image_path)) {
-                Storage::disk('local')->delete($lead->customer_image_path);
-            } elseif (Storage::disk('public')->exists($lead->customer_image_path)) {
-                Storage::disk('public')->delete($lead->customer_image_path);
+            foreach (array_unique([$privateDisk, 'local', 'public']) as $d) {
+                if (Storage::disk($d)->exists($lead->customer_image_path)) Storage::disk($d)->delete($lead->customer_image_path);
             }
         }
 

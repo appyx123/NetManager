@@ -117,6 +117,71 @@
                     </div>
                 </div>
             </div>
+
+            <!-- Queue & Failed Jobs Monitoring -->
+            <div class="mt-8 bg-slate-900 rounded-2xl shadow-xl border border-slate-800 p-6">
+                <div class="flex flex-wrap items-center justify-between gap-4 mb-5">
+                    <div>
+                        <h3 class="font-bold text-xl text-white">Monitoring Queue &amp; Failed Jobs</h3>
+                        <p class="text-sm text-slate-400 mt-1">
+                            Antrean aktif: <strong class="text-sky-400">{{ $pendingJobsCount ?? 0 }}</strong> &bull;
+                            Failed jobs: <strong class="{{ ($failedJobs ?? collect())->count() > 0 ? 'text-rose-400' : 'text-emerald-400' }}">{{ ($failedJobs ?? collect())->count() }}</strong>
+                        </p>
+                    </div>
+                    @if(($failedJobs ?? collect())->count() > 0)
+                        <div class="flex items-center gap-2">
+                            <form action="{{ route('superadmin.maintenance.failedJobs.retryAll') }}" method="POST">
+                                @csrf
+                                <button type="submit" class="px-4 py-2 bg-emerald-600 hover:bg-emerald-500 text-white text-xs font-bold rounded-lg">
+                                    Retry Semua
+                                </button>
+                            </form>
+                            <form action="{{ route('superadmin.maintenance.failedJobs.flush') }}" method="POST" onsubmit="return confirm('Hapus permanen seluruh failed jobs?')">
+                                @csrf
+                                <button type="submit" class="px-4 py-2 bg-rose-600 hover:bg-rose-500 text-white text-xs font-bold rounded-lg">
+                                    Bersihkan Failed Jobs
+                                </button>
+                            </form>
+                        </div>
+                    @endif
+                </div>
+
+                @if(($failedJobs ?? collect())->isEmpty())
+                    <p class="text-sm text-emerald-400 bg-emerald-500/10 border border-emerald-500/20 rounded-xl px-4 py-3">
+                        Tidak ada failed job. Semua sinkronisasi MikroTik &amp; notifikasi berjalan normal.
+                    </p>
+                @else
+                    <div class="overflow-x-auto">
+                        <table class="min-w-full text-xs text-left text-slate-300">
+                            <thead class="text-slate-400 uppercase border-b border-slate-800">
+                                <tr>
+                                    <th class="py-2 pr-4">Waktu Gagal</th>
+                                    <th class="py-2 pr-4">UUID</th>
+                                    <th class="py-2 pr-4">Ringkasan Error</th>
+                                    <th class="py-2 text-right">Aksi</th>
+                                </tr>
+                            </thead>
+                            <tbody class="divide-y divide-slate-800/70">
+                                @foreach($failedJobs as $job)
+                                    <tr>
+                                        <td class="py-3 pr-4 whitespace-nowrap">{{ $job->failed_at }}</td>
+                                        <td class="py-3 pr-4 font-mono text-amber-300">{{ $job->uuid }}</td>
+                                        <td class="py-3 pr-4 max-w-md truncate text-rose-300">{{ \Illuminate\Support\Str::limit(strtok((string) $job->exception, "\n"), 140) }}</td>
+                                        <td class="py-3 text-right">
+                                            <form action="{{ route('superadmin.maintenance.failedJobs.retry', $job->uuid) }}" method="POST">
+                                                @csrf
+                                                <button type="submit" class="px-3 py-1.5 bg-indigo-600 hover:bg-indigo-500 text-white font-bold rounded-lg">
+                                                    Retry
+                                                </button>
+                                            </form>
+                                        </td>
+                                    </tr>
+                                @endforeach
+                            </tbody>
+                        </table>
+                    </div>
+                @endif
+            </div>
         </div>
     </div>
 </x-app-layout>

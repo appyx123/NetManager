@@ -110,6 +110,7 @@
                                         $previewUrl = match($key) {
                                             'ktp_image' => route('documents.ktp', $lead),
                                             'customer_image' => route('documents.customer_photo', $lead),
+                                            'house_image' => route('documents.house_photo', $lead),
                                             default => \Illuminate\Support\Facades\Storage::url($lead->$pathKey),
                                         };
                                     @endphp

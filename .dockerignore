@@ -16,4 +16,6 @@ audit
 docs
 docker-compose.yml
 Dockerfile
+Dockerfile.fly
+fly.toml
 README.md

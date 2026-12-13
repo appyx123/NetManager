@@ -3,10 +3,14 @@
 namespace App\Http\Controllers\SuperAdmin;
 
 use App\Http\Controllers\Controller;
+use App\Models\AuditLog;
 use Illuminate\Http\Request;
 use Illuminate\Support\Facades\Artisan;
+use Illuminate\Support\Facades\Auth;
 use Illuminate\Support\Facades\Cache;
+use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Str;
+use Throwable;
 
 class MaintenanceController extends Controller
 {
@@ -34,7 +38,64 @@ class MaintenanceController extends Controller
         }
         $cacheSize = round($totalBytes / 1024 / 1024, 2) . ' MB';
 
-        return view('superadmin.maintenance.index', compact('maintenanceMode', 'lastBackup', 'cacheSize'));
+        $pendingJobsCount = 0;
+        $failedJobs = collect();
+        try {
+            $pendingJobsCount = (int) DB::table('jobs')->count();
+            $failedJobs = DB::table('failed_jobs')
+                ->orderByDesc('failed_at')
+                ->limit(20)
+                ->get();
+        } catch (Throwable) {
+            // Tabel queue belum tersedia
+        }
+
+        return view('superadmin.maintenance.index', compact('maintenanceMode', 'lastBackup', 'cacheSize', 'pendingJobsCount', 'failedJobs'));
+    }
+
+    public function retryFailedJob(Request $request, string $uuid)
+    {
+        Artisan::call('queue:retry', ['id' => [$uuid]]);
+        $output = trim(Artisan::output());
+
+        AuditLog::create([
+            'user_id' => Auth::id(),
+            'action' => 'queue_retry_job',
+            'description' => "SuperAdmin mencoba ulang failed job {$uuid}.",
+            'ip_address' => $request->ip(),
+            'details' => ['uuid' => $uuid],
+        ]);
+
+        return redirect()->back()->with('success', $output ?: "Job {$uuid} berhasil dimasukkan kembali ke antrean.");
+    }
+
+    public function retryAllFailedJobs(Request $request)
+    {
+        Artisan::call('queue:retry', ['id' => ['all']]);
+        $output = trim(Artisan::output());
+
+        AuditLog::create([
+            'user_id' => Auth::id(),
+            'action' => 'queue_retry_all',
+            'description' => 'SuperAdmin mencoba ulang seluruh failed jobs.',
+            'ip_address' => $request->ip(),
+        ]);
+
+        return redirect()->back()->with('success', $output ?: 'Seluruh failed jobs telah dijadwalkan ulang.');
+    }
+
+    public function flushFailedJobs(Request $request)
+    {
+        Artisan::call('queue:flush');
+
+        AuditLog::create([
+            'user_id' => Auth::id(),
+            'action' => 'queue_flush_failed',
+            'description' => 'SuperAdmin menghapus seluruh daftar failed jobs.',
+            'ip_address' => $request->ip(),
+        ]);
+
+        return redirect()->back()->with('success', 'Seluruh daftar failed jobs telah dibersihkan.');
     }
 
     public function toggleMaintenanceMode(Request $request)

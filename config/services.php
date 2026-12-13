@@ -45,11 +45,17 @@ return [
         'port' => (int) env('MIKROTIK_PORT', 8728),
         'timeout' => (int) env('MIKROTIK_TIMEOUT', 3),
         'attempts' => (int) env('MIKROTIK_ATTEMPTS', 1),
+        'isolation_mode' => env('MIKROTIK_ISOLATION_MODE', 'disable'), // disable | profile
+        'isolation_profile' => env('MIKROTIK_ISOLATION_PROFILE', 'ISOLIR'),
     ],
 
     'whatsapp' => [
+        'driver' => env('WA_DRIVER', 'gateway'), // gateway | cloud_api
         'api_url' => env('WA_API_URL', 'http://127.0.0.1:3000'),
         'token' => env('WA_TOKEN'),
+        'cloud_api_url' => env('WA_CLOUD_API_URL', 'https://graph.facebook.com/v21.0'),
+        'cloud_phone_number_id' => env('WA_CLOUD_PHONE_NUMBER_ID'),
+        'cloud_access_token' => env('WA_CLOUD_ACCESS_TOKEN'),
     ],
 
 ];

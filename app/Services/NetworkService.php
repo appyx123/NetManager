@@ -227,8 +227,11 @@ class NetworkService
 
         try {
             $client = $this->getClient($this->resolveRouterConfig($subscription));
+            $isolationMode = (string) config('services.mikrotik.isolation_mode', 'disable');
+            $package = $subscription->package ?? ($subscription->package_id ? Package::find($subscription->package_id) : null);
+            $normalProfile = $package?->name ?? 'default';
 
-            // 1. Aktifkan PPPoE Secret (disabled=no)
+            // 1. Aktifkan PPPoE Secret (disabled=no, dan pulihkan profile normal pada mode walled-garden)
             $printSecret = (new Query('/ppp/secret/print'))
                 ->where('name', $username);
             $secrets = $client->query($printSecret)->read();
@@ -238,8 +241,22 @@ class NetworkService
                     $enableQuery = (new Query('/ppp/secret/set'))
                         ->equal('.id', $secret['.id'])
                         ->equal('disabled', 'no');
+                    if ($isolationMode === 'profile') {
+                        $enableQuery->equal('profile', $normalProfile);
+                    }
                     $client->query($enableQuery)->read();
-                    Log::info("MikroTik: PPPoE Secret {$username} diaktifkan (disabled=no).");
+                    Log::info("MikroTik: PPPoE Secret {$username} diaktifkan (mode={$isolationMode}, profile={$normalProfile}).");
+                }
+            }
+
+            // Pada mode profile, putus sesi ISOLIR aktif agar pelanggan segera reconnect ke profile normal
+            if ($isolationMode === 'profile') {
+                $printActive = (new Query('/ppp/active/print'))
+                    ->where('name', $username);
+                foreach ($client->query($printActive)->read() as $session) {
+                    if (isset($session['.id'])) {
+                        $client->query((new Query('/ppp/active/remove'))->equal('.id', $session['.id']))->read();
+                    }
                 }
             }
 
@@ -299,8 +316,10 @@ class NetworkService
 
         try {
             $client = $this->getClient($this->resolveRouterConfig($subscription));
+            $isolationMode = (string) config('services.mikrotik.isolation_mode', 'disable');
+            $isolationProfile = (string) config('services.mikrotik.isolation_profile', 'ISOLIR');
 
-            // 1. Nonaktifkan PPPoE Secret (disabled=yes)
+            // 1. Isolir PPPoE Secret (mode 'profile' -> pindah ke walled-garden ISOLIR; mode 'disable' -> disabled=yes)
             $printSecret = (new Query('/ppp/secret/print'))
                 ->where('name', $username);
             $secrets = $client->query($printSecret)->read();
@@ -308,10 +327,16 @@ class NetworkService
             foreach ($secrets as $secret) {
                 if (isset($secret['.id'])) {
                     $disableQuery = (new Query('/ppp/secret/set'))
-                        ->equal('.id', $secret['.id'])
-                        ->equal('disabled', 'yes');
+                        ->equal('.id', $secret['.id']);
+
+                    if ($isolationMode === 'profile') {
+                        $disableQuery->equal('profile', $isolationProfile)->equal('disabled', 'no');
+                    } else {
+                        $disableQuery->equal('disabled', 'yes');
+                    }
+
                     $client->query($disableQuery)->read();
-                    Log::info("MikroTik: PPPoE Secret {$username} dinonaktifkan (disabled=yes).");
+                    Log::info("MikroTik: PPPoE Secret {$username} diisolir (mode={$isolationMode}).");
                 }
             }
 
