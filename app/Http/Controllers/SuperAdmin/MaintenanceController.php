@@ -28,7 +28,7 @@ class MaintenanceController extends Controller
     public function index()
     {
         $maintenanceMode = app()->isDownForMaintenance();
-        $lastBackup = Cache::get('last_backup_at', 'Otomatis via cron server (/opt/backups)');
+        $lastBackup = Cache::get('last_backup_at', 'Dikelola otomatis (TiDB Cloud / backup terjadwal)');
 
         $totalBytes = 0;
         foreach (glob(storage_path('logs/*.log')) ?: [] as $file) {
@@ -132,7 +132,7 @@ class MaintenanceController extends Controller
     {
         return redirect()->back()->with(
             'info',
-            'Backup database tidak dijalankan dari web worker. Backup otomatis harian berjalan via cron host server di /opt/backups.'
+            'Backup database dikelola di level infrastruktur database (TiDB Cloud / jadwal backup server), bukan dari web worker.'
         );
     }
 

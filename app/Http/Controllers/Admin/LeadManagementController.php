@@ -150,7 +150,7 @@ class LeadManagementController extends Controller
 
     public function bulkImport(Request $request)
     {
-        // Future: bulk import dari CSV
-        return view('admin.leads.bulk-import');
+        return redirect()->route('admin.leads.index')
+            ->with('info', 'Fitur import massal CSV belum aktif. Silakan tambah prospek secara manual.');
     }
 }
