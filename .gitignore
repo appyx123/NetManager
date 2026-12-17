@@ -10,8 +10,13 @@
 *.pem
 *.key
 *.p12
+*.pfx
+*.secret
+*.secrets
 *.sql
 *.sql.gz
+/.railway
+/.fly
 /database/*.sqlite
 /database/*.sqlite-journal
 

@@ -345,7 +345,7 @@ Modul `NetworkService` dilengkapi method `addCustomer(Subscription $subscription
 4. **Auto-Un-Isolate Saat Pembayaran Diterima:**
    - Baik melalui Midtrans Webhook otomatis maupun konfirmasi manual Admin (`BillingController@markAsPaid`), sistem seketika membuka isolir (`is_isolated = false`, `status = 'active'`) dan mengaktifkan kembali akun pelanggan di MikroTik via `enableCustomer()`.
 5. **Auto-Sync IP Router (.env vs Database):**
-   - Mengeliminasi false offline indikator: jika router di database memiliki IP default seeder (`192.168.88.1`), sistem otomatis membaca `MIKROTIK_HOST` dari `.env` (`100.69.126.108`) dan menyinkronkan database via migration `2026_10_02_000002_update_active_router_ip_to_env.php` dan fallback resolver.
+   - Mengeliminasi false offline indikator: jika router di database memiliki IP default seeder (`192.168.88.1`), sistem otomatis membaca `MIKROTIK_HOST` dari `.env` (`100.64.0.20`) dan menyinkronkan database via migration `2026_10_02_000002_update_active_router_ip_to_env.php` dan fallback resolver.
 
 ---
 

@@ -1,0 +1,15 @@
+{
+  "$schema": "https://railway.com/railway.schema.json",
+  "build": {
+    "builder": "DOCKERFILE",
+    "dockerfilePath": "Dockerfile.fly"
+  },
+  "deploy": {
+    "preDeployCommand": ["php /var/www/html/artisan migrate --force"],
+    "healthcheckPath": "/up",
+    "healthcheckTimeout": 60,
+    "sleepApplication": true,
+    "restartPolicyType": "ON_FAILURE",
+    "restartPolicyMaxRetries": 5
+  }
+}

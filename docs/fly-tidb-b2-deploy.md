@@ -4,7 +4,7 @@ Arsitektur terpisah penuh antar-repo:
 - **Repo `NetManager` → Fly.io (Singapore `sin`, 1x 512MB)**: Nginx + PHP 8.2-FPM + Queue Worker + Scheduler + Tailscale dalam 1 container.
 - **Database → TiDB Cloud Serverless** (MySQL 8 + TLS, Singapore, 5 GB gratis).
 - **Object Storage → Backblaze B2** (Private bucket S3-compatible, 10 GB gratis, tanpa kartu kredit).
-- **Repo `ws-wa-net` → `stb` (`100.68.249.96:3000`)**: WhatsApp Gateway 24/7 + Tailscale (opsional sebagai Subnet Router untuk menjangkau router MikroTik fisik LAN).
+- **Repo `ws-wa-net` → `stb` (`100.64.0.10:3000`)**: WhatsApp Gateway 24/7 + Tailscale (opsional sebagai Subnet Router untuk menjangkau router MikroTik fisik LAN).
 
 ---
 
@@ -21,7 +21,7 @@ Arsitektur terpisah penuh antar-repo:
 ## 3. Siapkan Tailscale Auth Key (Untuk Koneksi Aman Fly.io → `stb` & MikroTik)
 1. Buka **https://login.tailscale.com/admin/settings/keys** → **Generate auth key**.
 2. Centang **Reusable** (dan opsional **Ephemeral**), lalu salin key `tskey-auth-...`.
-3. Di `stb`, pastikan `ws-wa-net` berjalan dan mendengarkan IP Tailscale (`100.68.249.96:3000`). Jika ingin Fly.io menjangkau router MikroTik fisik di LAN `192.168.1.0/24`, aktifkan Subnet Router di `stb`:
+3. Di `stb`, pastikan `ws-wa-net` berjalan dan mendengarkan IP Tailscale (`100.64.0.10:3000`). Jika ingin Fly.io menjangkau router MikroTik fisik di LAN `192.168.1.0/24`, aktifkan Subnet Router di `stb`:
    ```bash
    sudo tailscale set --advertise-routes=192.168.1.0/24
    ```
@@ -61,12 +61,12 @@ fly deploy
 fly ssh console -C "php /var/www/html/artisan db:seed --force"
 ```
 
-## 5. Sambungkan Domain Custom `perisaiumi.web.id`
+## 5. Sambungkan Domain Custom `your-domain.example.com`
 ```bash
-fly certs add perisaiumi.web.id
+fly certs add your-domain.example.com
 fly ips list
 ```
-Di **Cloudflare DNS** (`perisaiumi.web.id`), arahkan record `A` & `AAAA` (atau `CNAME` ke `netmanager-mgd.fly.dev`) sesuai output `fly certs show perisaiumi.web.id`, lalu verifikasi:
+Di **Cloudflare DNS** (`your-domain.example.com`), arahkan record `A` & `AAAA` (atau `CNAME` ke `netmanager-mgd.fly.dev`) sesuai output `fly certs show your-domain.example.com`, lalu verifikasi:
 ```bash
-curl -fsS -I https://perisaiumi.web.id/up
+curl -fsS -I https://your-domain.example.com/up
 ```

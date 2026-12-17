@@ -2,7 +2,7 @@
 
 **Sistem Manajemen Operasional, Billing, & Jaringan ISP**  
 **PT. Mandiri Global Data**  
-Alamat Aplikasi: `https://perisaiumi.web.id`  
+Alamat Aplikasi: `https://netmanager.up.railway.app`  
 Zona Waktu Sistem: `Asia/Makassar (WITA / UTC+8)`
 
 ---
@@ -57,7 +57,7 @@ NetManager **tidak membuka pendaftaran mandiri (`/register`)** untuk publik demi
 - **Akun Staf** (`super_admin`, `admin`, `marketing`, `technician`): hanya dapat dibuat oleh **Super Admin** melalui menu **Manajemen Pegawai**.
 
 ### 2.2 Cara Login
-1. Buka browser dan kunjungi **`https://perisaiumi.web.id/login`**.
+1. Buka browser dan kunjungi **`https://netmanager.up.railway.app/login`**.
 2. Masukkan **Email** dan **Password** Anda, lalu klik **Log in**.
 3. Sistem otomatis mengarahkan Anda ke dashboard sesuai peran:
    - Super Admin → `/superadmin/dashboard`
@@ -150,8 +150,8 @@ Buka **`/technician/history`** untuk melihat arsip seluruh tiket yang telah Anda
 Area kerja Pelanggan berada di prefix `/client`. Pelanggan tidak dapat mengakses halaman internal staf.
 
 ### 5.1 Login Pertama & Ganti Kata Sandi
-1. Buka **`https://perisaiumi.web.id/login`** dan masuk menggunakan **Email** serta **Password sementara** yang dikirim melalui WhatsApp / Marketing.
-2. Setelah masuk, sangat disarankan membuka **`https://perisaiumi.web.id/user/profile`** untuk mengganti kata sandi dengan kata sandi pribadi yang kuat.
+1. Buka **`https://netmanager.up.railway.app/login`** dan masuk menggunakan **Email** serta **Password sementara** yang dikirim melalui WhatsApp / Marketing.
+2. Setelah masuk, sangat disarankan membuka **`https://netmanager.up.railway.app/user/profile`** untuk mengganti kata sandi dengan kata sandi pribadi yang kuat.
 
 ### 5.2 Memantau Layanan di Dashboard (`/client/dashboard`)
 Di dashboard pelanggan Anda dapat melihat:
@@ -262,7 +262,7 @@ docker compose exec -T app php artisan optimize
 1. Ganti kata sandi seluruh akun default seeder (`owner@netmanager.local`, `superadmin@netmanager.local`, `admin@netmanager.local`, `marketing@netmanager.local`, `teknisi@netmanager.local`, `technician@netmanager.local`).
 2. Pastikan laptop/server `appyx` nonaktif mode sleep/suspend agar aplikasi, webhook DOKU, dan scheduler tetap menyala 24/7.
 3. Tambahkan volume disk persisten pada `/opt/mikrotik-chr/compose.yaml` dan gunakan akun MikroTik khusus `netmanager_api` (non-`full`) di `.env`.
-4. Saat beralih dari DOKU Sandbox ke DOKU Production: ubah `DOKU_IS_PRODUCTION=true`, masukkan kredensial produksi di `.env`, dan set Notification URL DOKU ke `https://perisaiumi.web.id/doku/notification`.
+4. Saat beralih dari DOKU Sandbox ke DOKU Production: ubah `DOKU_IS_PRODUCTION=true`, masukkan kredensial produksi di `.env`, dan set Notification URL DOKU ke `https://netmanager.up.railway.app/doku/notification`.
 
 ---
 

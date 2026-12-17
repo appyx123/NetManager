@@ -6,7 +6,7 @@
     "document_version": "1.0.0",
     "generated_at": "2026-12-10T14:16:58+08:00",
     "timezone": "Asia/Makassar (WITA / UTC+8)",
-    "production_url": "https://perisaiumi.web.id",
+    "production_url": "https://netmanager.up.railway.app",
     "repositories": {
       "web_app": "https://github.com/appyx123/NetManager",
       "whatsapp_gateway": "https://github.com/appyx123/ws-wa-net"
@@ -41,7 +41,7 @@
         {
           "name": "appyx",
           "lan_ip": "192.168.1.11",
-          "tailscale_ip": "100.69.126.108",
+          "tailscale_ip": "100.64.0.20",
           "architecture": "x86_64",
           "role": "Application, Database, Queue, Scheduler, Ingress Tunnel, & MikroTik CHR",
           "services": [
@@ -57,7 +57,7 @@
         {
           "name": "stb",
           "lan_ip": "192.168.1.9",
-          "tailscale_ip": "100.68.249.96",
+          "tailscale_ip": "100.64.0.10",
           "architecture": "ARM64 (always-on)",
           "role": "WhatsApp Gateway 24/7 agar sesi WhatsApp Web tetap hidup",
           "services": [
@@ -267,7 +267,7 @@
     },
     "whatsapp_gateway_api": {
       "service": "ws-wa-net",
-      "host": "stb (Tailscale: http://100.68.249.96:3000)",
+      "host": "stb (Tailscale: http://100.64.0.10:3000)",
       "endpoints": [
         { "method": "GET", "path": "/status", "auth": "None (internal LAN/Tailscale healthcheck)", "response": "{ service, status: 'ready'|'not_ready', message }" },
         { "method": "POST", "path": "/send-message", "auth": "Header Authorization: Bearer <WA_TOKEN> (wajib saat NODE_ENV=production)", "body": "{ number, message }", "responses": "200 success | 400 invalid body | 401 unauthorized | 503 not_ready | 500 error" }
@@ -461,7 +461,7 @@
         "type": "integration",
         "priority": "Critical",
         "title": "Uji koneksi API MikroTik CHR",
-        "steps": ["Buka /admin/routers", "Klik Test Connection pada Router Utama (100.69.126.108:8728)"],
+        "steps": ["Buka /admin/routers", "Klik Test Connection pada Router Utama (100.64.0.20:8728)"],
         "expected_result": "RouterOS 7.22 merespons sukses, identitas & resource router terbaca.",
         "live_e2e_status": "PASSED_LIVE (2026-12-01)"
       },
@@ -659,7 +659,7 @@
         "type": "security",
         "priority": "High",
         "title": "Endpoint POST /send-message wajib Bearer WA_TOKEN via Tailscale terenkripsi",
-        "steps": ["Kirim POST http://100.68.249.96:3000/send-message tanpa token", "Kirim ulang dengan Authorization: Bearer <WA_TOKEN>"],
+        "steps": ["Kirim POST http://100.64.0.10:3000/send-message tanpa token", "Kirim ulang dengan Authorization: Bearer <WA_TOKEN>"],
         "expected_result": "Tanpa token -> HTTP 401; dengan token valid -> HTTP 200 (jika QR sudah di-scan) atau HTTP 503 not_ready (sebelum scan QR).",
         "live_e2e_status": "PASSED_LIVE (2026-12-01 & 2026-12-04)"
       }
@@ -670,13 +670,13 @@
       { "key": "APP_ENV", "example": "production", "description": "Mode aplikasi (production menonaktifkan demo data seeder)" },
       { "key": "APP_DEBUG", "example": "false", "description": "Wajib false di produksi agar stack trace tidak bocor" },
       { "key": "APP_TIMEZONE", "example": "Asia/Makassar", "description": "Zona waktu penjadwalan billing 00:00 & 00:01 WITA" },
-      { "key": "APP_URL", "example": "https://perisaiumi.web.id", "description": "URL publik HTTPS utama" },
+      { "key": "APP_URL", "example": "https://netmanager.up.railway.app", "description": "URL publik HTTPS utama" },
       { "key": "LOG_STACK", "example": "daily", "description": "Rotasi log harian 14 hari (mencegah disk penuh & OOM)" },
       { "key": "DB_DATABASE / DB_USERNAME / DB_PASSWORD / DB_ROOT_PASSWORD", "example": "db_netmanager / netmanager / <secret>", "description": "Kredensial MariaDB 10.11 di Docker Compose" },
       { "key": "QUEUE_CONNECTION", "example": "database", "description": "Driver queue asinkron untuk SyncPaidInvoiceHardwareJob & Email" },
       { "key": "DOKU_CLIENT_ID / DOKU_SECRET_KEY / DOKU_IS_PRODUCTION", "example": "<client_id> / <secret_key> / false", "description": "Kredensial & mode DOKU (false=Sandbox, true=Production)" },
-      { "key": "MIKROTIK_HOST / MIKROTIK_USER / MIKROTIK_PASS / MIKROTIK_PORT", "example": "100.69.126.108 / netmanager_api / <pass> / 8728", "description": "Koneksi RouterOS API" },
-      { "key": "WA_API_URL / WA_TOKEN", "example": "http://100.68.249.96:3000 / <64-char-hex>", "description": "Alamat Tailscale & shared Bearer token ke ws-wa-net di stb" },
+      { "key": "MIKROTIK_HOST / MIKROTIK_USER / MIKROTIK_PASS / MIKROTIK_PORT", "example": "100.64.0.20 / netmanager_api / <pass> / 8728", "description": "Koneksi RouterOS API" },
+      { "key": "WA_API_URL / WA_TOKEN", "example": "http://100.64.0.10:3000 / <64-char-hex>", "description": "Alamat Tailscale & shared Bearer token ke ws-wa-net di stb" },
       { "key": "CLOUDFLARE_TUNNEL_TOKEN", "example": "<tunnel-token-eyJ...>", "description": "Token untuk profile tunnel container cloudflared" }
     ],
     "ws_wa_net": [

@@ -12,6 +12,7 @@ RUN apt-get update && apt-get install -y --no-install-recommends \
         nginx \
         supervisor \
         iptables \
+        socat \
         libicu-dev \
         libzip-dev \
         libpng-dev \
